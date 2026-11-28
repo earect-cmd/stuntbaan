@@ -1,7 +1,9 @@
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
+import basicSsl from '@vitejs/plugin-basic-ssl';
 
-export default defineConfig({
+// `npm run dev:https` serves over HTTPS (self-signed) so phone tilt sensors work on the local network.
+export default defineConfig(({ mode }) => ({
   // relative paths: works on GitHub Pages (any repository name) and locally
   base: './',
   build: {
@@ -9,6 +11,7 @@ export default defineConfig({
     chunkSizeWarningLimit: 6000,
   },
   plugins: [
+    ...(mode === 'https' ? [basicSsl()] : []),
     VitePWA({
       registerType: 'autoUpdate',
       injectRegister: 'auto',
@@ -37,4 +40,4 @@ export default defineConfig({
       },
     }),
   ],
-});
+}));

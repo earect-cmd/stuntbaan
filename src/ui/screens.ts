@@ -165,6 +165,9 @@ export function settingsScreen(ui: HTMLElement, s: Settings, input: Input, a: { 
       tiltBar,
     ),
     h('div', { class: 'setting' }, h('label', {}, 'Tilt sensitivity'), h('span', { class: 'hint-text' }, 'high'), sens, h('span', { class: 'hint-text' }, 'low')),
+    window.isSecureContext
+      ? null
+      : h('p', { class: 'hint-text' }, '⚠ Phones only allow tilt steering on a secure (https) page. Use the installed game or "npm run dev:https".'),
   );
   const updateTiltVis = () => (tiltRows.style.display = s.control === 'tilt' ? '' : 'none');
   updateTiltVis();

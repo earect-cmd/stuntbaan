@@ -3,10 +3,13 @@
   "version": "1.0.0",
   "scripts": {
     "dev": "vite --host",
+    "dev:https": "vite --host --mode https",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
+    "e2e": "node scripts/e2e.mjs",
+    "test:offline": "node scripts/offline-test.mjs",
     "icons": "node scripts/make-icons.mjs"
   },
   "type": "module",
@@ -17,6 +20,7 @@
   "devDependencies": {
     "@types/node": "^26.6.11",
     "@types/three": "^0.187.0",
+    "@vitejs/plugin-basic-ssl": "^2.3.0",
     "puppeteer-core": "^25.19.0",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
