@@ -119,13 +119,7 @@ export class AIDriver {
     } else {
       // loops / corkscrews: feed-forward from the road's sideways curvature
       // (Stanley controller on heading and lateral error)
-      const a2 = S[(this.idx + 3) % n], b2 = S[(this.idx + 5) % n];
-      const ds = Math.max(0.5, a2.p.distanceTo(b2.p));
-      const kap = b2.t.clone().sub(a2.t).divideScalar(ds).dot(rightV);
-      const fwdV = new Vector3(0, 0, -1).applyQuaternion(q);
-      const he = Math.atan2(fwdV.clone().cross(here.t).dot(here.up), fwdV.dot(here.t));
-      const delta = Math.atan(car.cfg.wheelBase * kap) - he * 1.0 - Math.atan((3 * lat) / (absV + 2));
-      steer = Math.max(-1, Math.min(1, delta / steerMax));
+      steer = laneAssist(this.route, this.idx, car);
     }
     if (car.wheelsOnGround === 0) steer = 0;
 
@@ -160,6 +154,29 @@ export class AIDriver {
 
     return { throttle, brake, steer, handbrake: false };
   }
+}
+
+/**
+ * Steering (-1..1) that keeps the car on the lane of a loop or corkscrew.
+ * Used by the AI and, blended with the player's input, as a driving aid.
+ */
+export function laneAssist(route: Route, idx: number, car: Vehicle): number {
+  const S = route.samples;
+  const n = S.length;
+  const here = S[idx];
+  const pos = car.position;
+  const q = car.quaternion;
+  const absV = Math.abs(car.speed);
+  const rightV = here.t.clone().cross(here.up).normalize();
+  const lat = pos.clone().sub(here.p).dot(rightV);
+  const a2 = S[(idx + 3) % n], b2 = S[(idx + 5) % n];
+  const ds = Math.max(0.5, a2.p.distanceTo(b2.p));
+  const kap = b2.t.clone().sub(a2.t).divideScalar(ds).dot(rightV);
+  const fwdV = new Vector3(0, 0, -1).applyQuaternion(q);
+  const he = Math.atan2(fwdV.clone().cross(here.t).dot(here.up), fwdV.dot(here.t));
+  const delta = Math.atan(car.cfg.wheelBase * kap) - he * 1.0 - Math.atan((3 * lat) / (absV + 2));
+  const steerMax = car.cfg.steerMax / (1 + absV / 16);
+  return Math.max(-1, Math.min(1, delta / steerMax));
 }
 
 export function orientationFrom(t: Vector3, up: Vector3): Quaternion {

@@ -41,3 +41,34 @@ describe('AI completes every built-in circuit', () => {
     }
   }
 });
+
+/** Physics rules from the brief: too slow in a loop = fall off; a fast, straight run makes it. */
+describe('loop physics', () => {
+  beforeAll(async () => {
+    await initRapier();
+  });
+  function loopRun(cap: number, coastInLoop: boolean) {
+    const track = BUILTIN_TRACKS.find((t) => t.id === 'lake')!;
+    const race = new Race(buildTrack(track, { visuals: false }), { player: true, ai: null, car: getCar() });
+    const p = race.cars[0];
+    const loopSeg = race.route.entries.findIndex((e) => race.route.placements[e.pl].def.id === 'loop');
+    let crashed = false, passed = false;
+    while (race.time < 25 && !crashed && !passed) {
+      const inLoop = p.cp >= loopSeg - 1;
+      race.fixedStep({ throttle: coastInLoop && inLoop ? 0 : p.vehicle.speed < cap ? 1 : 0, brake: 0, steer: 0, handbrake: false });
+      for (const e of race.events) if (e.type === 'crash') crashed = true;
+      race.events.length = 0;
+      if (p.cp >= loopSeg + 1) passed = true;
+    }
+    race.dispose();
+    return { crashed, passed };
+  }
+  it('falls off when entering too slowly', () => {
+    expect(loopRun(19, true).crashed).toBe(true);
+  });
+  it('makes it at speed without steering (driving aid)', () => {
+    const r = loopRun(26, false);
+    expect(r.passed).toBe(true);
+    expect(r.crashed).toBe(false);
+  });
+});

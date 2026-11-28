@@ -5,7 +5,7 @@ import { cellKey } from '../track/layout';
 import { Route, segAt } from '../track/route';
 import { createPhysicsWorld, PhysicsWorld } from '../physics/world';
 import { Controls, NO_CONTROLS, Vehicle } from '../physics/vehicle';
-import { AIDriver, Difficulty, orientationFrom, trackSample } from './ai';
+import { AIDriver, Difficulty, laneAssist, orientationFrom, trackSample } from './ai';
 import type { CarConfig } from './cars';
 
 export const COUNTDOWN = 3;
@@ -73,6 +73,8 @@ export class Race {
   state: 'countdown' | 'running' | 'done' = 'countdown';
   events: RaceEvent[] = [];
   laps: number;
+  /** Steering help for the player in loops and corkscrews. */
+  assist = true;
   private acc = 0;
 
   constructor(public built: BuiltTrack, opts: RaceOptions) {
@@ -164,7 +166,17 @@ export class Race {
       if (this.state === 'countdown') c = { ...NO_CONTROLS, brake: 0, handbrake: true };
       else if (car.crashed) c = NO_CONTROLS;
       else if (car.finished) c = { throttle: 0, brake: 0.3, steer: 0, handbrake: false };
-      else if (car.kind === 'player') c = playerControls;
+      else if (car.kind === 'player') {
+        c = playerControls;
+        // driving aid: inside loops and corkscrews the car keeps to its lane
+        const sm = this.route.samples[car.sampleIdx];
+        if (sm.assist && car.vehicle.wheelsOnGround > 0 && this.assist) {
+          car.sampleIdx = trackSample(this.route, car.vehicle.position, car.sampleIdx, 6, 12);
+          const help = laneAssist(this.route, car.sampleIdx, car.vehicle);
+          const steer = sm.rigid ? help + c.steer * 0.25 : Math.abs(c.steer) > 0.6 ? c.steer : help * 0.85 + c.steer * 0.5;
+          c = { ...c, steer: Math.max(-1, Math.min(1, steer)) };
+        }
+      }
       else if (car.ai) c = car.ai.drive(car.vehicle, dt);
       car.vehicle.update(dt, c);
     }
@@ -232,6 +244,8 @@ export class Race {
     else if (pos.y < -8) reason = 'Fell down!';
     else if (v.impact > IMPACT_LIMIT) reason = 'Crash!';
     else if (v.roofContact) reason = 'Crash!';
+    // rolling back down a loop or corkscrew counts as falling off
+    if (!reason && this.route.samples[car.sampleIdx].rigid && v.speed < -1.5) reason = 'Too slow!';
     if (!reason) {
       if (up.y < 0.3 && Math.abs(v.speed) < 2 && onGround < 2) car.stuckTimer += dt;
       else car.stuckTimer = Math.max(0, car.stuckTimer - dt);

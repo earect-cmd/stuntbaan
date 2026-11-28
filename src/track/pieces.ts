@@ -350,11 +350,14 @@ const bridge: PieceDef = {
 };
 
 // ---------------------------------------------------------------- loop
-// A "clothoid-like" loop: wide radius at the bottom (gentle on the car), tight
-// at the top. The lane drifts sideways so the exit passes beside the entry.
-const LOOP_RB = 10; // radius at the bottom
+// A "clothoid-like" loop: the curve tightens gradually from a wide radius at
+// the bottom (gentle on the car) to a tight one at the top. The lane drifts sideways so the exit passes beside the entry.
+const LOOP_RB = 18; // radius where the loop starts and ends (gentle)
 const LOOP_RT = 6.5; // radius at the top
-const LANE = 3; // lane centre offset
+// The lane enters 3 m left of the centre line and leaves 3 m right of it, so
+// the exit passes beside the entry. (The driving aid steers the player in.)
+const LANE_IN = -3;
+const LANE_OUT = 3;
 const LANE_HW = 2.5;
 const loopTable = (() => {
   const N = 2000;
@@ -363,7 +366,8 @@ const loopTable = (() => {
   for (let k = 0; k <= N; k++) {
     const phi = (k / N) * Math.PI * 2;
     rows.push({ s, a, y, phi });
-    const R = LOOP_RB + ((LOOP_RT - LOOP_RB) * (1 - Math.cos(phi))) / 2;
+    const c = (1 + Math.cos(phi)) / 2;
+    const R = LOOP_RT + (LOOP_RB - LOOP_RT) * c * c;
     const dphi = (Math.PI * 2) / N;
     const pm = phi + dphi / 2;
     a += R * Math.cos(pm) * dphi;
@@ -393,10 +397,10 @@ function loopCircle(s: number) {
 /** The whole AI line / lane through the loop tile, edge to edge. */
 const loopLane: PathFn = (u) => {
   const d = u * loopLen;
-  if (d <= LOOP_IN) return { p: v3(-LANE, 0, H - d), up: v3(0, 1, 0) };
-  if (d >= loopLen - LOOP_IN) return { p: v3(LANE, 0, -LOOP_Z0 - (d - (loopLen - LOOP_IN))), up: v3(0, 1, 0) };
+  if (d <= LOOP_IN) return { p: v3(LANE_IN, 0, H - d), up: v3(0, 1, 0) };
+  if (d >= loopLen - LOOP_IN) return { p: v3(LANE_OUT, 0, -LOOP_Z0 - (d - (loopLen - LOOP_IN))), up: v3(0, 1, 0) };
   const c = loopCircle(d - LOOP_IN);
-  const x = -LANE + (2 * LANE * c.phi) / (2 * Math.PI);
+  const x = LANE_IN + ((LANE_OUT - LANE_IN) * c.phi) / (2 * Math.PI);
   return {
     p: v3(x, c.y, LOOP_Z0 - c.a),
     up: v3(0, Math.cos(c.phi), Math.sin(c.phi)),
@@ -421,23 +425,23 @@ const loop: PieceDef = {
   safe: false,
   hint: 'Full vertical loop. Enter at speed (85+ km/h) or you will fall off!',
   build(vis, solid) {
-    const lo = -LANE - LANE_HW, hi = -LANE + LANE_HW;
     const zIn = LOOP_Z0 + 0.01;
-    // full-width deck narrowing into the left lane
+    // full-width deck narrowing into the lane, with gentle guide rails
     const inPath = flatPath((u) => v3(0, 0, lerp(H, zIn, u)));
     const outPath = flatPath((u) => v3(0, 0, lerp(-zIn, -H, u)));
     sweepRoad(vis, solid, inPath, {
       samples: 8,
-      left: (u) => lerp(-HW, lo, smooth(Math.max(0, (u - 0.3) / 0.7))),
-      right: (u) => lerp(HW, hi, smooth(Math.max(0, (u - 0.3) / 0.7))),
+      left: (u) => lerp(-HW, LANE_IN - LANE_HW, u),
+      right: (u) => lerp(HW, LANE_IN + LANE_HW, u),
       thickness: DECK_T,
       topColor: asphaltTop,
       sideColor: COL.concrete,
+      rails: { height: 0.8, width: 0.3, color: COL.railStunt, left: true, right: true, from: 0.3 },
     });
     sweepRoad(vis, solid, outPath, {
       samples: 8,
-      left: (u) => lerp(-hi, -HW, smooth(Math.min(1, u / 0.7))),
-      right: (u) => lerp(-lo, HW, smooth(Math.min(1, u / 0.7))),
+      left: (u) => lerp(LANE_OUT - LANE_HW, -HW, u),
+      right: (u) => lerp(LANE_OUT + LANE_HW, HW, u),
       thickness: DECK_T,
       topColor: asphaltTop,
       sideColor: COL.concrete,
@@ -461,7 +465,7 @@ const loop: PieceDef = {
     sweepStrip(vis, circ, n, () => LANE_HW - 0.65, () => LANE_HW - 0.35, () => COL.line);
     // support frame
     const top = loopTable[(loopTable.length - 1) / 2].y;
-    for (const x of [-LANE - LANE_HW - 0.9, LANE + LANE_HW + 0.9]) {
+    for (const x of [LANE_IN - LANE_HW - 0.9, LANE_OUT + LANE_HW + 0.9]) {
       for (const z of [-6, 6]) {
         const m = new Matrix4().makeTranslation(x, top / 2, z);
         vis.addBox(m, 0.6, top, 0.6, COL.pillar);
@@ -469,8 +473,8 @@ const loop: PieceDef = {
       const m2 = new Matrix4().makeTranslation(x, top, 0);
       vis.addBox(m2, 0.6, 0.6, 12.6, COL.pillar);
     }
-    const m3 = new Matrix4().makeTranslation(0, top + 0.6, 0);
-    vis.addBox(m3, 2 * (LANE + LANE_HW + 0.9) + 0.6, 0.4, 0.6, COL.pillar);
+    const m3b = new Matrix4().makeTranslation((LANE_IN + LANE_OUT) / 2, top + 0.6, 0);
+    vis.addBox(m3b, LANE_OUT - LANE_IN + 2 * (LANE_HW + 0.9) + 0.6, 0.4, 0.6, COL.pillar);
   },
 };
 

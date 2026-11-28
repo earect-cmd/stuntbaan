@@ -123,6 +123,8 @@ export interface RouteSample {
   air: boolean;
   /** On a jump ramp (no take-off speed limit here). */
   jump: boolean;
+  /** In or just before a loop / corkscrew: the player gets steering help. */
+  assist: boolean;
 }
 
 export interface Route {
@@ -182,6 +184,7 @@ export function buildRoute(v: Validation): Route {
         maxSpeed: 999,
         air: !!def.ai?.gap,
         jump: !!def.ai?.gap || !!def.ai?.kicker,
+        assist: def.group === 'stunt' && !!def.ai?.minSpeed,
       });
     }
   });
@@ -203,12 +206,12 @@ export function buildRoute(v: Validation): Route {
     const avail = (start: number, sign: number) => {
       let d = 0;
       let idx = start;
-      for (let c = 0; c < 60; c++) {
+      for (let c = 0; c < 90; c++) {
         const nx = (idx + sign + n) % n;
         if (samples[idx].rigid) break;
         d += samples[idx].p.distanceTo(samples[nx].p);
         idx = nx;
-        if (d >= 40) break;
+        if (d >= 70) break;
       }
       return d;
     };
@@ -217,7 +220,7 @@ export function buildRoute(v: Validation): Route {
     const apply = (start: number, sign: number, D: number, vec: Vector3) => {
       let d = 0;
       let idx = start;
-      for (let c = 0; c < 80; c++) {
+      for (let c = 0; c < 120; c++) {
         if (samples[idx].rigid || d > D) break;
         const w = 1 - d / D;
         samples[idx].p.addScaledVector(vec, w * w * (3 - 2 * w));
@@ -275,6 +278,18 @@ export function buildRoute(v: Validation): Route {
       }
     }
   });
+
+  // the driving aid also works on the approach to a loop / corkscrew
+  for (let seg = 0; seg < route.length; seg++) {
+    const J = segStart[seg];
+    if (!samples[J].assist) continue;
+    let d = 0;
+    for (let k = 1; k < n && d < 35; k++) {
+      const i = (J - k + n) % n;
+      d += samples[i].p.distanceTo(samples[(i + 1) % n].p);
+      samples[i].assist = true;
+    }
+  }
 
   const plToSeg = placements.map(() => -1);
   route.forEach((e, i) => (plToSeg[e.pl] = i));

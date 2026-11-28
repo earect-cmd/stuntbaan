@@ -31,7 +31,7 @@ export function createPhysicsWorld(built: BuiltTrack): PhysicsWorld {
   const s = built.solid;
   if (s.indices.length) {
     const rd = R.ColliderDesc.trimesh(new Float32Array(s.positions), new Uint32Array(s.indices))
-      .setFriction(0.5)
+      .setFriction(0.15)
       .setCollisionGroups(GROUP_WORLD);
     world.createCollider(rd);
   }

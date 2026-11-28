@@ -53,6 +53,8 @@ export class Vehicle {
   skid = 0;
   /** chassis velocity change caused by collisions in the last step */
   impact = 0;
+  /** last collision velocity change in the car frame (debug) */
+  impactVec = new Vector3();
   /** True while the chassis touches something with its roof. */
   roofContact = false;
   private appliedImpulse = new Vector3();
@@ -66,14 +68,14 @@ export class Vehicle {
       .setTranslation(pos.x, pos.y, pos.z)
       .setRotation({ x: rot.x, y: rot.y, z: rot.z, w: rot.w })
       .setCanSleep(false)
-      .setCcdEnabled(true)
+      .setCcdEnabled(false)
       .setAngularDamping(0.25)
       .setLinearDamping(0.0);
     this.body = world.createRigidBody(bd);
     const { w, h, l } = cfg.size;
     const m = cfg.mass;
     const inertia = {
-      x: (m / 12) * (h * h + l * l) * 1.1,
+      x: (m / 12) * (h * h + l * l) * 1.6,
       y: (m / 12) * (w * w + l * l) * 1.1,
       z: (m / 12) * (w * w + h * h) * 1.3,
     };
@@ -90,7 +92,7 @@ export class Vehicle {
       }
     const cd = R.ColliderDesc.convexHull(new Float32Array(pts))!
       .setMassProperties(m, { x: 0, y: cfg.comY, z: 0 }, inertia, { x: 0, y: 0, z: 0, w: 1 })
-      .setFriction(0.4)
+      .setFriction(0.1)
       .setRestitution(0.05)
       .setCollisionGroups(GROUP_CAR);
     this.collider = world.createCollider(cd, this.body);
@@ -213,16 +215,20 @@ export class Vehicle {
       w.onRoad = hit.collider.handle !== this.terrainHandle;
       const toi = hit.timeOfImpact;
       const n = new Vector3(hit.normal.x, hit.normal.y, hit.normal.z);
+      if (n.dot(up) < 0) n.negate(); // a triangle seen from behind
       const x = Math.max(0, rayLen - toi);
       w.compression = x;
       w.length = toi - cfg.wheelRadius;
       const pv = ang.clone().cross(mount.clone().sub(com)).add(lin);
       const vn = pv.dot(up);
-      let fs = cfg.suspStiffness * x - cfg.suspDamping * vn;
+      // dampers are stiffer when the spring extends (rebound), like real ones
+      let fs = cfg.suspStiffness * x - cfg.suspDamping * vn * (vn > 0 ? 1.7 : 1);
       const stop = cfg.suspTravel * 0.75;
       if (x > stop) fs += 450000 * (x - stop);
       fs = Math.max(0, Math.min(fs, 90000));
-      this.addImpulse(up.clone().multiplyScalar(fs * dt), mount);
+      // the road can only push along its surface normal (no free forward push)
+      const nUp = Math.max(0.3, n.dot(up));
+      this.addImpulse(n.clone().multiplyScalar(fs * nUp * dt), mount);
 
       // ---- tyre forces
       const cp = mount.clone().addScaledVector(down, toi);
@@ -242,9 +248,9 @@ export class Vehicle {
       let fLat = -vLat * meff / dt * 0.3;
       let fLong = 0;
       const share = rear ? cfg.rearDrive / 2 : (1 - cfg.rearDrive) / 2;
-      fLong += drive * share * 2 * (w.onRoad ? 1 : 0.85);
+      fLong += drive * share * (w.onRoad ? 1 : 0.85);
       if (brake > 0) {
-        const fb = (cfg.brakeForce / 4) * brake;
+        const fb = cfg.brakeForce * (rear ? 0.2 : 0.3) * brake; // slightly front-biased brakes
         fLong -= Math.sign(vLong) * Math.min(fb, (Math.abs(vLong) * meff) / dt * 0.5);
       }
       if (hb) fLong -= Math.sign(vLong) * Math.min(fmax * 0.9, (Math.abs(vLong) * meff) / dt * 0.5);
@@ -279,10 +285,22 @@ export class Vehicle {
     if (vmag > 0.1) this.addImpulse(lin.clone().multiplyScalar(-cfg.drag * vmag * dt), com);
     this.addImpulse(up.clone().multiplyScalar(-cfg.downforce * speed * speed * dt), com);
 
+    // ---- stability control: damp yaw that the steering does not ask for
+    if (contacts >= 3 && absV > 4 && !c.handbrake) {
+      const wUp = ang.dot(up);
+      const wWant = (-speed * Math.tan(this.steer)) / cfg.wheelBase;
+      const err = wUp - wWant;
+      // only ever slows down a rotation that is too fast (never adds spin)
+      if (Math.abs(err) > 0.2 && Math.sign(err) === Math.sign(wUp) && Math.abs(wUp) > Math.abs(wWant)) {
+        const tq = -(err - Math.sign(err) * 0.2) * cfg.mass * 2.2;
+        body.applyTorqueImpulse({ x: up.x * tq * dt, y: up.y * tq * dt, z: up.z * tq * dt }, true);
+      }
+    }
+
     // ---- in the air: gently line the car up with its flight direction
     if (contacts === 0) {
       this.airTime += dt;
-      if (this.airTime > 0.15 && vmag > 5) {
+      if (this.airTime > 0.15 && vmag > 5 && up.y > 0.35) {
         const vdir = lin.clone().normalize();
         const axis = fwd.clone().cross(vdir);
         const pitchAxis = right.clone();
@@ -319,6 +337,7 @@ export class Vehicle {
     // rail are tolerated much more than head-on hits or belly flops.
     const dv = new Vector3(lv.x - expected.x, lv.y - expected.y, lv.z - expected.z).applyQuaternion(this.quaternion.invert());
     this.impact = Math.hypot(dv.x * 0.55, dv.y, dv.z);
+    this.impactVec.copy(dv);
     // roof contact
     this.roofContact = false;
     const q = this.quaternion;
