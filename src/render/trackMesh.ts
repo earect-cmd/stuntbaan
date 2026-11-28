@@ -209,9 +209,8 @@ export function buildTrackVisuals(built: BuiltTrack, quality: Quality): Group {
   road.receiveShadow = true;
   group.add(road);
 
-  // scenery
-  const rnd = makeRng(seed + 99);
-  const trees = quality === 'high' ? built.scenery.trees : built.scenery.trees.filter((_, i) => i % 2 === 0);
+  // scenery (every tree and rock is solid, so all of them are drawn)
+  const trees = built.scenery.trees;
   if (trees.length) {
     const tg = treeGeometry();
     const tm = new InstancedMesh(tg, new MeshLambertMaterial({ vertexColors: true, flatShading: true }), trees.length);
@@ -220,9 +219,9 @@ export function buildTrackVisuals(built: BuiltTrack, quality: Quality): Group {
     const tint = [new Color('#7fc58a'), new Color('#9ad48f'), new Color('#6db58c'), new Color('#b4d98a'), new Color('#f2b5a0')];
     trees.forEach((t, i) => {
       q.setFromAxisAngle(new Vector3(0, 1, 0), t.r);
-      m.compose(new Vector3(t.x, t.y - 0.2, t.z), q, new Vector3(t.s, t.s * (0.9 + rnd() * 0.3), t.s));
+      m.compose(new Vector3(t.x, t.y - 0.2, t.z), q, new Vector3(t.s, t.h, t.s));
       tm.setMatrixAt(i, m);
-      tm.setColorAt(i, tint[Math.floor(rnd() * (rnd() < 0.08 ? 5 : 4))]);
+      tm.setColorAt(i, tint[t.tint]);
     });
     tm.castShadow = quality === 'high';
     group.add(tm);

@@ -203,7 +203,8 @@ const state = (page) =>
     page.evaluate(async (ghost) => {
       const { TrackTurtle } = await import('/src/track/turtle.ts');
       const t = new TrackTurtle(10, 16, 0);
-      t.add('start').s(2).R().s(1).jump('gapw').s(1).R().close();
+      // two straights of run-up before the jump, as the editor recommends
+      t.add('start').s(2).R().s(2).jump('gapw').s(1).R().close();
       const track = t.toTrack({ id: 'e2e-short', name: 'E2E short', laps: 1 });
       const inp = window.__app.input;
       if (!inp.__origRead) inp.__origRead = inp.read.bind(inp);

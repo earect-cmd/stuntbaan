@@ -96,6 +96,8 @@ export interface Settings {
   sound: boolean;
   camera: 0 | 1 | 2;
   difficulty: 0 | 1 | 2;
+  /** steering help in loops and corkscrews */
+  assist: boolean;
 }
 const DEFAULTS: Settings = {
   control: 'buttons',
@@ -105,6 +107,7 @@ const DEFAULTS: Settings = {
   sound: true,
   camera: 0,
   difficulty: 1,
+  assist: true,
 };
 const SKEY = 'stuntbaan.settings';
 

@@ -19,7 +19,8 @@ export interface Terrain {
 }
 
 export interface Scenery {
-  trees: { x: number; y: number; z: number; s: number; r: number }[];
+  /** s = size, h = height scale, r = rotation, tint = colour index */
+  trees: { x: number; y: number; z: number; s: number; h: number; r: number; tint: number }[];
   rocks: { x: number; y: number; z: number; s: number; r: number }[];
 }
 
@@ -47,7 +48,8 @@ export function terrainHeightAt(t: Terrain, x: number, z: number): number {
   return (h00 * (1 - u) + h10 * u) * (1 - v) + (h01 * (1 - u) + h11 * u) * v;
 }
 
-export function buildTrack(track: TrackData, opts: { visuals?: boolean } = {}): BuiltTrack {
+/** `visuals` is kept for older callers; everything is always built. */
+export function buildTrack(track: TrackData, _opts: { visuals?: boolean } = {}): BuiltTrack {
   const validation = validate(track);
   const route = validation.ok ? buildRoute(validation) : null;
   const seed = track.seed ?? hashString(track.id);
@@ -145,8 +147,9 @@ export function buildTrack(track: TrackData, opts: { visuals?: boolean } = {}): 
   }
 
   // ---------------------------------------------------------- scenery
+  // Always generated: trees and rocks are solid (physics), not just decoration.
   const scenery: Scenery = { trees: [], rocks: [] };
-  if (opts.visuals !== false) {
+  {
     const rnd = makeRng(seed ^ 0x9e3779b9);
     const nearRoad = (i: number, j: number) => {
       for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) if (roadCells.has(cellKey(i + di, j + dj))) return true;
@@ -164,7 +167,11 @@ export function buildTrack(track: TrackData, opts: { visuals?: boolean } = {}): 
       // cluster trees using noise
       const dens = noise2(x / 90, z / 90);
       const r = rnd();
-      if (dens > 0.05 && r < 0.6) scenery.trees.push({ x, y, z, s: 0.8 + rnd() * 0.7, r: rnd() * Math.PI * 2 });
+      if (dens > 0.05 && r < 0.6) {
+        const s = 0.8 + rnd() * 0.7;
+        const tint = rnd() < 0.08 ? 4 : Math.floor(rnd() * 4);
+        scenery.trees.push({ x, y, z, s, h: s * (0.9 + rnd() * 0.3), r: rnd() * Math.PI * 2, tint });
+      }
       else if (r > 0.93) scenery.rocks.push({ x, y, z, s: 0.6 + rnd() * 1.6, r: rnd() * Math.PI * 2 });
     }
   }

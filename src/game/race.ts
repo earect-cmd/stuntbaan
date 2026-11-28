@@ -88,7 +88,7 @@ export class Race {
     for (const s of slots) {
       const { pos, rot } = this.spawnPose(this.route.segStart[0] + 6, s.side * 2.6, s.cfg);
       const vehicle = new Vehicle(this.phys.world, s.cfg, pos, rot);
-      vehicle.terrainHandle = this.phys.terrainHandle;
+      vehicle.offroad = this.phys.offroad;
       const car: RaceCar = {
         kind: s.kind,
         vehicle,
@@ -168,12 +168,15 @@ export class Race {
       else if (car.finished) c = { throttle: 0, brake: 0.3, steer: 0, handbrake: false };
       else if (car.kind === 'player') {
         c = playerControls;
-        // driving aid: inside loops and corkscrews the car keeps to its lane
+        // Driving aid (steering only, never position or speed): inside loops
+        // and corkscrews it keeps the car in its lane; on the run-up it only
+        // nudges the wheel while the player is not steering.
         const sm = this.route.samples[car.sampleIdx];
         if (sm.assist && car.vehicle.wheelsOnGround > 0 && this.assist) {
           car.sampleIdx = trackSample(this.route, car.vehicle.position, car.sampleIdx, 6, 12);
           const help = laneAssist(this.route, car.sampleIdx, car.vehicle);
-          const steer = sm.rigid ? help + c.steer * 0.25 : Math.abs(c.steer) > 0.6 ? c.steer : help * 0.85 + c.steer * 0.5;
+          const free = 1 - Math.min(1, Math.abs(c.steer) / 0.35);
+          const steer = sm.rigid ? help + c.steer * 0.35 : c.steer + help * 0.5 * free;
           c = { ...c, steer: Math.max(-1, Math.min(1, steer)) };
         }
       }

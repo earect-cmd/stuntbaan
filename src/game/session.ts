@@ -104,6 +104,7 @@ export class RaceSession {
     if (!this.built.route) throw new Error('Track is not valid');
     this.race = new Race(this.built, { player: true, ai: this.setup.ai, car: this.carCfg });
     this.player = this.race.player!;
+    this.race.assist = settings.assist !== false;
     renderer.clearWorld();
     renderer.world.add(buildTrackVisuals(this.built, renderer.quality));
     const shadows = renderer.quality === 'high';
@@ -220,7 +221,10 @@ export class RaceSession {
 
     // camera
     const pm = this.models.find((m) => m.car === this.player)!.model.group;
-    this.cams.update(dt, pm.position, pm.quaternion, pv.velocity, race.route.samples[this.player.sampleIdx].s, this.player.crashed);
+    const sm = race.route.samples[this.player.sampleIdx];
+    // the road's normal under the car (when the car is on or just above the road)
+    const onRoad = !sm.air && sm.p.distanceTo(pm.position) < 7 && pv.wheelsOnGround > 0;
+    this.cams.update(dt, pm.position, pm.quaternion, pv.velocity, sm.s, this.player.crashed, onRoad ? sm.up : null, sm.rigid);
     renderer.followShadow(pm.position);
     renderer.render();
 

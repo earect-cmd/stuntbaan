@@ -264,6 +264,23 @@ export function settingsScreen(ui: HTMLElement, s: Settings, input: Input, a: { 
           ),
         ),
         h(
+          'div',
+          { class: 'setting' },
+          h('label', {}, 'Loop assist'),
+          segmented<string>(
+            [
+              ['on', 'On'],
+              ['off', 'Off'],
+            ],
+            s.assist ? 'on' : 'off',
+            (v) => {
+              s.assist = v === 'on';
+              a.changed();
+            },
+          ),
+          h('div', { class: 'hint-text' }, 'Helps steering inside loops and corkscrews. Speed is always up to you.'),
+        ),
+        h(
           'p',
           { class: 'hint-text' },
           'Keyboard: ',

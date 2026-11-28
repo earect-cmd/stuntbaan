@@ -564,6 +564,10 @@ input[type='range'] {
   color: var(--ink-soft);
   font-size: 14px;
 }
+.setting > .hint-text {
+  flex-basis: 100%;
+  margin-top: -4px;
+}
 .kbd {
   display: inline-block;
   border: 2px solid rgba(45, 48, 71, 0.25);

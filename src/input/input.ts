@@ -12,6 +12,7 @@ export class Input {
   private touch = { left: false, right: false, gas: false, brake: false, hb: false };
   private steerKb = 0;
   private tiltRaw = 0;
+  private tiltSmooth = 0;
   private tiltOk = false;
   private padPrev: boolean[] = [];
   onAction: (a: Action) => void = () => {};
@@ -144,7 +145,9 @@ export class Input {
     let steer = this.steerKb;
 
     if (this.settings.control === 'tilt' && this.tiltOk && !l && !r) {
-      const v = (this.tiltRaw - this.settings.tiltCenter) / Math.max(4, this.settings.tiltSensitivity);
+      // light low-pass filter: phone sensors are noisy, raw values make the car twitch
+      this.tiltSmooth += (this.tiltRaw - this.tiltSmooth) * (1 - Math.exp(-dt * 12));
+      const v = (this.tiltSmooth - this.settings.tiltCenter) / Math.max(4, this.settings.tiltSensitivity);
       steer = Math.max(-1, Math.min(1, v));
       // small dead zone for driving straight
       if (Math.abs(steer) < 0.04) steer = 0;

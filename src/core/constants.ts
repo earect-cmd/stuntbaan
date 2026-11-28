@@ -34,5 +34,9 @@ export const DIRS: ReadonlyArray<readonly [number, number]> = [
 
 /** Collision groups (membership << 16 | filter). */
 export const GROUP_WORLD = (0x0001 << 16) | 0xffff;
-export const GROUP_CAR = (0x0002 << 16) | 0x0001;
+export const GROUP_CAR = (0x0002 << 16) | 0x0001 | 0x0004;
+/** Trees and rocks: hit by car bodies and wheels, ignored by the wheel rays. */
+export const GROUP_SCENERY = (0x0004 << 16) | 0x0002 | 0x0008;
+/** Wheel spheres: only touch scenery (the road is handled by the wheel rays). */
+export const GROUP_WHEEL = (0x0008 << 16) | 0x0004;
 export const GROUP_QUERY_WORLD = (0xffff << 16) | 0x0001;

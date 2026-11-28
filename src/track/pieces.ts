@@ -102,7 +102,8 @@ function edgeLines(vis: MeshData, path: PathFn, samples: number, halfW = HW) {
 }
 
 function centerDashes(vis: MeshData, path: PathFn, samples: number) {
-  sweepStrip(vis, path, samples, () => -0.15, () => 0.15, (_u, i) => (i % 2 === 0 ? COL.dash : null));
+  // five dashes per piece, whatever the number of samples (a multiple of 10)
+  sweepStrip(vis, path, samples, () => -0.15, () => 0.15, (u) => (Math.floor(u * 10) % 2 === 0 ? COL.dash : null));
 }
 
 function curbs(vis: MeshData, path: PathFn, samples: number, side: number) {
@@ -122,7 +123,7 @@ function standardRoad(vis: MeshData, solid: MeshData, path: PathFn, samples: num
     rails: opts.rails ? { height: 0.9, width: 0.35, color: COL.rail, left: true, right: true } : undefined,
   });
   edgeLines(vis, path, samples);
-  if (opts.dashes !== false) centerDashes(vis, path, 10);
+  if (opts.dashes !== false) centerDashes(vis, path, samples % 10 === 0 ? samples : 10);
 }
 
 /** Pillars under a path at the given parameters, reaching deep into the ground. */
@@ -261,7 +262,10 @@ const curve2: PieceDef = {
 };
 
 // ---------------------------------------------------------------- slopes
-const slopeH = (u: number) => LEVEL_H * smooth(u);
+// Two parabolas (constant curvature): the gentlest possible crest and dip for
+// one level of climb over one tile (a third less sharp than a smoothstep), so
+// the car stays on the road longer over the top.
+const slopeH = (u: number) => LEVEL_H * (u < 0.5 ? 2 * u * u : 1 - 2 * (1 - u) * (1 - u));
 const slopePath = straightPath(slopeH);
 const slope: PieceDef = {
   id: 'slope',
@@ -279,7 +283,7 @@ const slope: PieceDef = {
   safe: true,
   hint: 'Road climbs one level on a grassy slope. Rotate to go down.',
   build(vis, solid) {
-    standardRoad(vis, solid, slopePath, 10);
+    standardRoad(vis, solid, slopePath, 20);
   },
 };
 
@@ -292,7 +296,7 @@ const ramp: PieceDef = {
   hint: 'Raised road climbing one level, on pillars.',
   build(vis, solid) {
     sweepRoad(vis, solid, slopePath, {
-      samples: 10,
+      samples: 20,
       left: () => -HW,
       right: () => HW,
       thickness: DECK_T,
@@ -300,8 +304,8 @@ const ramp: PieceDef = {
       sideColor: COL.concrete,
       rails: { height: 0.9, width: 0.35, color: COL.rail, left: true, right: true },
     });
-    edgeLines(vis, slopePath, 10);
-    centerDashes(vis, slopePath, 10);
+    edgeLines(vis, slopePath, 20);
+    centerDashes(vis, slopePath, 20);
     pillars(vis, solid, slopePath, [0.5, 1]);
   },
 };
@@ -464,16 +468,18 @@ const loop: PieceDef = {
     sweepStrip(vis, circ, n, () => -LANE_HW + 0.35, () => -LANE_HW + 0.65, () => COL.line);
     sweepStrip(vis, circ, n, () => LANE_HW - 0.65, () => LANE_HW - 0.35, () => COL.line);
     // support frame
+    // the crossbar must clear the deck at the top (deck spans top .. top + 0.5)
     const top = loopTable[(loopTable.length - 1) / 2].y;
+    const frameY = top + 1.0;
     for (const x of [LANE_IN - LANE_HW - 0.9, LANE_OUT + LANE_HW + 0.9]) {
       for (const z of [-6, 6]) {
-        const m = new Matrix4().makeTranslation(x, top / 2, z);
-        vis.addBox(m, 0.6, top, 0.6, COL.pillar);
+        const m = new Matrix4().makeTranslation(x, (frameY + 0.3) / 2, z);
+        vis.addBox(m, 0.6, frameY + 0.3, 0.6, COL.pillar);
       }
-      const m2 = new Matrix4().makeTranslation(x, top, 0);
+      const m2 = new Matrix4().makeTranslation(x, frameY, 0);
       vis.addBox(m2, 0.6, 0.6, 12.6, COL.pillar);
     }
-    const m3b = new Matrix4().makeTranslation((LANE_IN + LANE_OUT) / 2, top + 0.6, 0);
+    const m3b = new Matrix4().makeTranslation((LANE_IN + LANE_OUT) / 2, frameY, 0);
     vis.addBox(m3b, LANE_OUT - LANE_IN + 2 * (LANE_HW + 0.9) + 0.6, 0.4, 0.6, COL.pillar);
   },
 };
@@ -568,13 +574,31 @@ function makeCork(id: string, name: string, mirror: number): PieceDef {
       });
       sweepStrip(vis, helix, n, () => -CORK_HW + 0.3, () => -CORK_HW + 0.6, () => COL.line);
       sweepStrip(vis, helix, n, () => CORK_HW - 0.6, () => CORK_HW - 0.3, () => COL.line);
-      // support struts (visual only)
-      for (const v of [0.3, 0.42, 0.5, 0.58, 0.7]) {
-        const f = helix(v);
-        const pt = f.p.clone().addScaledVector(f.up, -0.5);
-        if (pt.y < 2.5) continue;
-        const m = new Matrix4().makeTranslation(pt.x, pt.y / 2, pt.z);
-        vis.addBox(m, 0.5, pt.y, 0.5, COL.pillar);
+      // Support gantry (visual only), like the loop's: portal frames standing
+      // outside the helix cylinder, so no post or beam crosses the road.
+      const ax = v3(mirror * Math.sin(CORK_A), 0, -Math.cos(CORK_A));
+      const side = v3(-ax.z, 0, ax.x); // horizontal, perpendicular to the axis
+      const yaw = Math.atan2(side.x, side.z);
+      const off = CORK_R + 1.4; // posts stand clear of the deck and rails
+      const beamY = 2 * CORK_R + 1.3; // above the highest deck (2R + 0.5)
+      const tops: Vector3[] = [];
+      for (const th of [Math.PI - 0.95, Math.PI + 0.95]) {
+        const a = v3(-mirror * H, 0, H).addScaledVector(ax, CORK_C * th); // axis point at ground level
+        tops.push(a.clone().setY(beamY));
+        for (const sgn of [-1, 1]) {
+          const p = a.clone().addScaledVector(side, sgn * off);
+          vis.addBox(new Matrix4().makeTranslation(p.x, beamY / 2, p.z), 0.6, beamY, 0.6, COL.pillar);
+        }
+        const beam = new Matrix4().makeRotationY(yaw).setPosition(a.x, beamY, a.z);
+        vis.addBox(beam, 0.6, 0.6, off * 2 + 0.6, COL.pillar);
+      }
+      // longitudinal beams along both sides, joining the frames
+      const mid = tops[0].clone().add(tops[1]).multiplyScalar(0.5);
+      const len = tops[0].distanceTo(tops[1]) + 0.6;
+      for (const sgn of [-1, 1]) {
+        const p = mid.clone().addScaledVector(side, sgn * off);
+        const m = new Matrix4().makeRotationY(Math.atan2(ax.x, ax.z)).setPosition(p.x, beamY, p.z);
+        vis.addBox(m, 0.6, 0.6, len, COL.pillar);
       }
     },
   };

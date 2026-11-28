@@ -1,6 +1,6 @@
 import type RAPIER_T from '@dimforge/rapier3d-compat';
 import { Quaternion, Vector3 } from 'three';
-import { GRAVITY, GROUP_CAR, GROUP_QUERY_WORLD } from '../core/constants';
+import { GRAVITY, GROUP_CAR, GROUP_QUERY_WORLD, GROUP_WHEEL } from '../core/constants';
 import type { CarConfig } from '../game/cars';
 import { RAPIER } from './rapier';
 
@@ -31,6 +31,13 @@ export interface WheelState {
 
 const _v = new Vector3();
 const _q = new Quaternion();
+/** Scratch objects reused every physics step. */
+const S = {
+  pos: new Vector3(), q: new Quaternion(), lin: new Vector3(), ang: new Vector3(), com: new Vector3(),
+  up: new Vector3(), fwd: new Vector3(), right: new Vector3(), down: new Vector3(), mount: new Vector3(),
+  n: new Vector3(), pv: new Vector3(), cp: new Vector3(), wf: new Vector3(), lat: new Vector3(),
+  vc: new Vector3(), app: new Vector3(), imp: new Vector3(), tmp: new Vector3(),
+};
 
 /**
  * Raycast vehicle: a single rigid box for the body, and four rays as wheels.
@@ -59,7 +66,9 @@ export class Vehicle {
   roofContact = false;
   private appliedImpulse = new Vector3();
   private velBefore = new Vector3();
-  terrainHandle = -1;
+  /** Collider handles that count as grass / off-road for the tyres (terrain, rocks, trees). */
+  offroad = new Set<number>();
+  private ray: RAPIER_T.Ray;
   private mountY: number;
 
   constructor(private world: RAPIER_T.World, public cfg: CarConfig, pos: Vector3, rot: Quaternion) {
@@ -97,6 +106,18 @@ export class Vehicle {
       .setCollisionGroups(GROUP_CAR);
     this.collider = world.createCollider(cd, this.body);
     this.mountY = -h / 2 + 0.28;
+    this.ray = new R.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
+    // Wheel spheres hit rocks and tree trunks (the wheel rays ignore them,
+    // otherwise a wheel would simply "climb" onto a rock and launch the car).
+    for (const sx of [-1, 1])
+      for (const sz of [-1, 1]) {
+        const wd = R.ColliderDesc.ball(cfg.wheelRadius)
+          .setTranslation((sx * cfg.track) / 2, this.mountY - cfg.suspRest + 0.1, (sz * cfg.wheelBase) / 2)
+          .setDensity(0)
+          .setFriction(0.3)
+          .setCollisionGroups(GROUP_WHEEL);
+        world.createCollider(wd, this.body);
+      }
     const hx = cfg.track / 2, hz = cfg.wheelBase / 2;
     for (const [x, z, front] of [
       [-hx, -hz, true],
@@ -152,21 +173,21 @@ export class Vehicle {
 
   /** Apply wheel, engine and aero forces for one step. Call before world.step(). */
   update(dt: number, c: Controls) {
-    const R = RAPIER();
     const cfg = this.cfg;
     const body = this.body;
     const t = body.translation();
     const r = body.rotation();
-    const pos = new Vector3(t.x, t.y, t.z);
-    const q = new Quaternion(r.x, r.y, r.z, r.w);
+    // scratch objects: no allocations per step (avoids garbage-collector hiccups)
+    const pos = S.pos.set(t.x, t.y, t.z);
+    const q = S.q.set(r.x, r.y, r.z, r.w);
     const lv = body.linvel(), av = body.angvel();
-    const lin = new Vector3(lv.x, lv.y, lv.z);
-    const ang = new Vector3(av.x, av.y, av.z);
+    const lin = S.lin.set(lv.x, lv.y, lv.z);
+    const ang = S.ang.set(av.x, av.y, av.z);
     const comW = body.worldCom();
-    const com = new Vector3(comW.x, comW.y, comW.z);
-    const up = new Vector3(0, 1, 0).applyQuaternion(q);
-    const fwd = new Vector3(0, 0, -1).applyQuaternion(q);
-    const right = new Vector3(1, 0, 0).applyQuaternion(q);
+    const com = S.com.set(comW.x, comW.y, comW.z);
+    const up = S.up.set(0, 1, 0).applyQuaternion(q);
+    const fwd = S.fwd.set(0, 0, -1).applyQuaternion(q);
+    const right = S.right.set(1, 0, 0).applyQuaternion(q);
     this.velBefore.copy(lin);
     this.appliedImpulse.set(0, 0, 0);
 
@@ -195,11 +216,17 @@ export class Vehicle {
     const meff = cfg.mass / 4;
     let contacts = 0;
     let skid = 0;
-    const down = up.clone().negate();
+    const down = S.down.copy(up).negate();
+    const ray = this.ray;
     const rayLen = cfg.suspRest + cfg.wheelRadius;
     for (const w of this.wheels) {
-      const mount = w.local.clone().applyQuaternion(q).add(pos);
-      const ray = new R.Ray({ x: mount.x, y: mount.y, z: mount.z }, { x: down.x, y: down.y, z: down.z });
+      const mount = S.mount.copy(w.local).applyQuaternion(q).add(pos);
+      ray.origin.x = mount.x;
+      ray.origin.y = mount.y;
+      ray.origin.z = mount.z;
+      ray.dir.x = down.x;
+      ray.dir.y = down.y;
+      ray.dir.z = down.z;
       const hit = this.world.castRayAndGetNormal(ray, rayLen, true, undefined, GROUP_QUERY_WORLD, undefined, body);
       w.steer = w.front ? this.steer : 0;
       if (!hit) {
@@ -212,14 +239,14 @@ export class Vehicle {
       }
       contacts++;
       w.contact = true;
-      w.onRoad = hit.collider.handle !== this.terrainHandle;
+      w.onRoad = !this.offroad.has(hit.collider.handle);
       const toi = hit.timeOfImpact;
-      const n = new Vector3(hit.normal.x, hit.normal.y, hit.normal.z);
+      const n = S.n.set(hit.normal.x, hit.normal.y, hit.normal.z);
       if (n.dot(up) < 0) n.negate(); // a triangle seen from behind
       const x = Math.max(0, rayLen - toi);
       w.compression = x;
       w.length = toi - cfg.wheelRadius;
-      const pv = ang.clone().cross(mount.clone().sub(com)).add(lin);
+      const pv = S.pv.copy(ang).cross(S.tmp.copy(mount).sub(com)).add(lin);
       const vn = pv.dot(up);
       // dampers are stiffer when the spring extends (rebound), like real ones
       let fs = cfg.suspStiffness * x - cfg.suspDamping * vn * (vn > 0 ? 1.7 : 1);
@@ -228,15 +255,15 @@ export class Vehicle {
       fs = Math.max(0, Math.min(fs, 90000));
       // the road can only push along its surface normal (no free forward push)
       const nUp = Math.max(0.3, n.dot(up));
-      this.addImpulse(n.clone().multiplyScalar(fs * nUp * dt), mount);
+      this.addImpulse(S.imp.copy(n).multiplyScalar(fs * nUp * dt), mount);
 
       // ---- tyre forces
-      const cp = mount.clone().addScaledVector(down, toi);
-      const wf = fwd.clone();
+      const cp = S.cp.copy(mount).addScaledVector(down, toi);
+      const wf = S.wf.copy(fwd);
       if (w.front && this.steer !== 0) wf.applyAxisAngle(up, -this.steer);
-      const f = wf.sub(n.clone().multiplyScalar(wf.dot(n))).normalize();
-      const lat = f.clone().cross(n).normalize();
-      const vc = ang.clone().cross(cp.clone().sub(com)).add(lin);
+      const f = wf.sub(S.tmp.copy(n).multiplyScalar(wf.dot(n))).normalize();
+      const lat = S.lat.copy(f).cross(n).normalize();
+      const vc = S.vc.copy(ang).cross(S.tmp.copy(cp).sub(com)).add(lin);
       const vLong = vc.dot(f);
       const vLat = vc.dot(lat);
       const rear = !w.front;
@@ -274,16 +301,16 @@ export class Vehicle {
       } else w.slip = Math.min(1, Math.abs(vLat) * 0.08);
       if (hb && absV > 3) w.slip = Math.max(w.slip, 0.6);
       skid += w.slip;
-      const app = cp.clone().addScaledVector(up, com.clone().sub(cp).dot(up) * 0.65);
-      this.addImpulse(f.clone().multiplyScalar(fLong * dt).addScaledVector(lat, fLat * dt), app);
+      const app = S.app.copy(cp).addScaledVector(up, S.tmp.copy(com).sub(cp).dot(up) * 0.65);
+      this.addImpulse(S.imp.copy(f).multiplyScalar(fLong * dt).addScaledVector(lat, fLat * dt), app);
       w.spin += (vLong / cfg.wheelRadius) * dt * (hb ? 0 : 1);
     }
     this.skid = skid / 4;
 
     // ---- aerodynamics
     const vmag = lin.length();
-    if (vmag > 0.1) this.addImpulse(lin.clone().multiplyScalar(-cfg.drag * vmag * dt), com);
-    this.addImpulse(up.clone().multiplyScalar(-cfg.downforce * speed * speed * dt), com);
+    if (vmag > 0.1) this.addImpulse(S.imp.copy(lin).multiplyScalar(-cfg.drag * vmag * dt), com);
+    this.addImpulse(S.imp.copy(up).multiplyScalar(-cfg.downforce * speed * speed * dt), com);
 
     // ---- stability control: damp yaw that the steering does not ask for
     if (contacts >= 3 && absV > 4 && !c.handbrake) {
@@ -301,9 +328,9 @@ export class Vehicle {
     if (contacts === 0) {
       this.airTime += dt;
       if (this.airTime > 0.15 && vmag > 5 && up.y > 0.35) {
-        const vdir = lin.clone().normalize();
-        const axis = fwd.clone().cross(vdir);
-        const pitchAxis = right.clone();
+        const vdir = S.tmp.copy(lin).normalize();
+        const axis = S.wf.copy(fwd).cross(vdir);
+        const pitchAxis = S.lat.copy(right);
         const pitchErr = axis.dot(pitchAxis);
         const rollErr = right.y; // >0 means right side up
         const torque = pitchAxis.multiplyScalar(pitchErr * 2.0 * cfg.mass).addScaledVector(fwd, rollErr * 1.5 * cfg.mass);
