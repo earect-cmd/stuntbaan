@@ -1,0 +1,663 @@
+import { Color, Matrix4, Vector3 } from 'three';
+import { DECK_T, LEVEL_H, ROAD_W, TILE } from '../core/constants';
+import { MeshData, PathFn, flatPath, sweepRoad, sweepStrip } from './mesh';
+
+/**
+ * Track pieces ("tiles"). Every piece describes, in its own local frame:
+ *  - its footprint on the grid and its two connectors (entry / exit),
+ *  - the driving line used by the AI (and for checkpoints),
+ *  - its 3D geometry + physics surfaces,
+ *  - how the terrain underneath behaves.
+ *
+ * Local frame: origin = centre of the footprint at the piece's base height,
+ * x = east, z = south, y = up. A piece with rotation 0 is entered from the
+ * south (connector 0) and left at the north (connector 1) unless stated.
+ *
+ * To add a new piece: add an entry to PIECES below. Nothing else is required;
+ * the editor palette, validation, AI and physics pick it up automatically.
+ */
+
+export type Support = 'ground' | 'pillars' | 'dig-water' | 'dig-chasm';
+
+export interface Connector {
+  /** Footprint cell offset (unrotated). */
+  cell: [number, number];
+  /** Side of that cell: 0 N, 1 E, 2 S, 3 W (unrotated). */
+  side: number;
+  /** Logical height in levels relative to the piece elevation. */
+  h: number;
+}
+
+export interface PieceAI {
+  /** Car must be at least this fast when entering (m/s). */
+  minSpeed?: number;
+  /** Maximum speed on this piece (m/s). */
+  maxSpeed?: number;
+  /** This piece launches the car (kicker). */
+  kicker?: boolean;
+  /** No road here: the car flies over. */
+  gap?: boolean;
+  /** Lateral offset target for lanes (handled in the path itself). */
+}
+
+export interface PieceDef {
+  id: string;
+  name: string;
+  /** Category for the editor palette. */
+  group: 'road' | 'stunt' | 'height';
+  /** Footprint size in cells: [x, z]. */
+  size: [number, number];
+  connectors: [Connector, Connector];
+  support: Support;
+  /** Terrain height (relative to base) under a ground piece at local (x, z). */
+  groundY?: (x: number, z: number) => number;
+  /** AI driving line from connector 0 to connector 1 (local). */
+  aiPath: PathFn;
+  /** Polyline (local xz) for the 2D editor map. */
+  mapPath: PathFn;
+  ai?: PieceAI;
+  /** Pieces that can be a respawn point. */
+  safe: boolean;
+  build(vis: MeshData, solid: MeshData): void;
+  isStart?: boolean;
+  /** Short hint shown in the editor. */
+  hint: string;
+}
+
+// ---------------------------------------------------------------- palette
+export const COL = {
+  asphalt: new Color('#6a7184'),
+  asphaltDark: new Color('#5f6578'),
+  line: new Color('#f7f3ea'),
+  dash: new Color('#f6d68b'),
+  curbA: new Color('#ef8a80'),
+  curbB: new Color('#fbf3e6'),
+  concrete: new Color('#d9d1c5'),
+  concreteDark: new Color('#bfb6a8'),
+  rail: new Color('#9fc9e3'),
+  railStunt: new Color('#f4a6b8'),
+  pillar: new Color('#e2dacd'),
+  gate: new Color('#f3a27a'),
+  gateDark: new Color('#2f3245'),
+  lip: new Color('#ffd27a'),
+  lipDark: new Color('#3a3d4f'),
+};
+
+const H = TILE / 2;
+const HW = ROAD_W / 2;
+
+const smooth = (t: number) => t * t * (3 - 2 * t);
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+const v3 = (x: number, y: number, z: number) => new Vector3(x, y, z);
+
+/** Straight centre line from south edge to north edge with height profile. */
+const straightPath = (height: (u: number) => number = () => 0, x = 0) =>
+  flatPath((u) => v3(x, height(u), H - u * TILE));
+
+const asphaltTop = () => COL.asphalt;
+
+function edgeLines(vis: MeshData, path: PathFn, samples: number, halfW = HW) {
+  sweepStrip(vis, path, samples, () => -halfW + 0.4, () => -halfW + 0.75, () => COL.line);
+  sweepStrip(vis, path, samples, () => halfW - 0.75, () => halfW - 0.4, () => COL.line);
+}
+
+function centerDashes(vis: MeshData, path: PathFn, samples: number) {
+  sweepStrip(vis, path, samples, () => -0.15, () => 0.15, (_u, i) => (i % 2 === 0 ? COL.dash : null));
+}
+
+function curbs(vis: MeshData, path: PathFn, samples: number, side: number) {
+  const a = side < 0 ? -HW : HW - 0.9;
+  const b = side < 0 ? -HW + 0.9 : HW;
+  sweepStrip(vis, path, samples, () => a, () => b, (_u, i) => (i % 2 === 0 ? COL.curbA : COL.curbB), 0.04);
+}
+
+function standardRoad(vis: MeshData, solid: MeshData, path: PathFn, samples: number, opts: { rails?: boolean; dashes?: boolean } = {}) {
+  sweepRoad(vis, solid, path, {
+    samples,
+    left: () => -HW,
+    right: () => HW,
+    thickness: DECK_T,
+    topColor: asphaltTop,
+    sideColor: COL.concrete,
+    rails: opts.rails ? { height: 0.9, width: 0.35, color: COL.rail, left: true, right: true } : undefined,
+  });
+  edgeLines(vis, path, samples);
+  if (opts.dashes !== false) centerDashes(vis, path, 10);
+}
+
+/** Pillars under a path at the given parameters, reaching deep into the ground. */
+function pillars(vis: MeshData, solid: MeshData, path: PathFn, us: number[], twin = true) {
+  for (const u of us) {
+    const p = path(u).p;
+    const top = p.y - DECK_T;
+    const bottom = -40;
+    const h = top - bottom;
+    const xs = twin ? [-HW + 1.2, HW - 1.2] : [0];
+    for (const x of xs) {
+      const m = new Matrix4().makeTranslation(p.x + x, bottom + h / 2, p.z);
+      vis.addBox(m, 1.1, h, 1.1, COL.pillar);
+      solid.addBox(m, 1.1, h, 1.1, COL.pillar);
+    }
+    if (twin) {
+      const m = new Matrix4().makeTranslation(p.x, top - 0.4, p.z);
+      vis.addBox(m, ROAD_W - 1, 0.8, 1.2, COL.concreteDark);
+    }
+  }
+}
+
+// ---------------------------------------------------------------- straight
+const straight: PieceDef = {
+  id: 'straight',
+  name: 'Straight',
+  group: 'road',
+  size: [1, 1],
+  connectors: [
+    { cell: [0, 0], side: 2, h: 0 },
+    { cell: [0, 0], side: 0, h: 0 },
+  ],
+  support: 'ground',
+  aiPath: straightPath(),
+  mapPath: straightPath(),
+  safe: true,
+  hint: 'Straight road',
+  build(vis, solid) {
+    standardRoad(vis, solid, straightPath(), 6);
+  },
+};
+
+// ---------------------------------------------------------------- start
+const start: PieceDef = {
+  ...straight,
+  id: 'start',
+  name: 'Start / Finish',
+  isStart: true,
+  hint: 'Start and finish line. Exactly one per circuit. Cars drive in the arrow direction.',
+  build(vis, solid) {
+    const path = straightPath();
+    standardRoad(vis, solid, path, 6, { dashes: false });
+    // checkered finish line at the entry edge
+    const rows = 2, cols = 10;
+    for (let r = 0; r < rows; r++)
+      for (let c = 0; c < cols; c++) {
+        const x0 = -HW + (c * ROAD_W) / cols, x1 = x0 + ROAD_W / cols;
+        const z0 = H - 0.2 - r * 1.0, z1 = z0 - 1.0;
+        const col = (r + c) % 2 === 0 ? COL.line : COL.gateDark;
+        vis.addQuadPts(v3(x0, 0.04, z0), v3(x1, 0.04, z0), v3(x1, 0.04, z1), v3(x0, 0.04, z1), col);
+      }
+    // grid boxes
+    for (const x of [-2.6, 2.6]) {
+      const z = 9;
+      vis.addQuadPts(v3(x - 1.3, 0.035, z + 2.6), v3(x + 1.3, 0.035, z + 2.6), v3(x + 1.3, 0.035, z + 2.3), v3(x - 1.3, 0.035, z + 2.3), COL.line);
+    }
+    // gate
+    const gz = H - 1.2;
+    for (const x of [-HW - 1.0, HW + 1.0]) {
+      const m = new Matrix4().makeTranslation(x, 3.5, gz);
+      vis.addBox(m, 0.8, 7, 0.8, COL.gate);
+      solid.addBox(m, 0.8, 7, 0.8, COL.gate);
+    }
+    const n = 12;
+    for (let c = 0; c < n; c++) {
+      const w = (ROAD_W + 2.8) / n;
+      const x = -HW - 1.4 + w * (c + 0.5);
+      for (let r = 0; r < 2; r++) {
+        const m = new Matrix4().makeTranslation(x, 6.2 + r * 0.6, gz);
+        vis.addBox(m, w, 0.6, 0.5, (c + r) % 2 === 0 ? COL.line : COL.gateDark);
+      }
+    }
+  },
+};
+
+// ---------------------------------------------------------------- curves
+function arcPath(cx: number, cz: number, R: number): PathFn {
+  return flatPath((u) => {
+    const a = (u * Math.PI) / 2;
+    return v3(cx - R * Math.cos(a), 0, cz - R * Math.sin(a));
+  });
+}
+
+const curvePath = arcPath(H, H, H);
+const curve: PieceDef = {
+  id: 'curve',
+  name: 'Sharp curve',
+  group: 'road',
+  size: [1, 1],
+  connectors: [
+    { cell: [0, 0], side: 2, h: 0 },
+    { cell: [0, 0], side: 1, h: 0 },
+  ],
+  support: 'ground',
+  aiPath: curvePath,
+  mapPath: curvePath,
+  safe: true,
+  hint: 'Tight 90 degree corner. Tap again to rotate.',
+  build(vis, solid) {
+    standardRoad(vis, solid, curvePath, 12);
+    curbs(vis, curvePath, 12, 1);
+    curbs(vis, curvePath, 12, -1);
+  },
+};
+
+const wideR = TILE * 1.5;
+const curve2Path = arcPath(TILE, TILE, wideR);
+const curve2: PieceDef = {
+  id: 'curve2',
+  name: 'Wide curve',
+  group: 'road',
+  size: [2, 2],
+  connectors: [
+    { cell: [0, 1], side: 2, h: 0 },
+    { cell: [1, 0], side: 1, h: 0 },
+  ],
+  support: 'ground',
+  aiPath: curve2Path,
+  mapPath: curve2Path,
+  safe: true,
+  hint: 'Fast sweeping corner, 2x2 tiles.',
+  build(vis, solid) {
+    standardRoad(vis, solid, curve2Path, 28);
+    curbs(vis, curve2Path, 28, 1);
+  },
+};
+
+// ---------------------------------------------------------------- slopes
+const slopeH = (u: number) => LEVEL_H * smooth(u);
+const slopePath = straightPath(slopeH);
+const slope: PieceDef = {
+  id: 'slope',
+  name: 'Hill (up 1)',
+  group: 'height',
+  size: [1, 1],
+  connectors: [
+    { cell: [0, 0], side: 2, h: 0 },
+    { cell: [0, 0], side: 0, h: 1 },
+  ],
+  support: 'ground',
+  groundY: (_x, z) => slopeH((H - z) / TILE),
+  aiPath: slopePath,
+  mapPath: slopePath,
+  safe: true,
+  hint: 'Road climbs one level on a grassy slope. Rotate to go down.',
+  build(vis, solid) {
+    standardRoad(vis, solid, slopePath, 10);
+  },
+};
+
+const ramp: PieceDef = {
+  ...slope,
+  id: 'ramp',
+  name: 'Ramp on pillars',
+  support: 'pillars',
+  groundY: undefined,
+  hint: 'Raised road climbing one level, on pillars.',
+  build(vis, solid) {
+    sweepRoad(vis, solid, slopePath, {
+      samples: 10,
+      left: () => -HW,
+      right: () => HW,
+      thickness: DECK_T,
+      topColor: asphaltTop,
+      sideColor: COL.concrete,
+      rails: { height: 0.9, width: 0.35, color: COL.rail, left: true, right: true },
+    });
+    edgeLines(vis, slopePath, 10);
+    centerDashes(vis, slopePath, 10);
+    pillars(vis, solid, slopePath, [0.5, 1]);
+  },
+};
+
+const elevated: PieceDef = {
+  ...straight,
+  id: 'elevated',
+  name: 'Raised road',
+  group: 'height',
+  support: 'pillars',
+  hint: 'Straight road on pillars. Raise its level with the height tool.',
+  build(vis, solid) {
+    const p = straightPath();
+    standardRoad(vis, solid, p, 6, { rails: true });
+    pillars(vis, solid, p, [0.5]);
+  },
+};
+
+const bridge: PieceDef = {
+  ...straight,
+  id: 'bridge',
+  name: 'Bridge',
+  group: 'height',
+  support: 'dig-water',
+  safe: false,
+  hint: 'Road bridge over a river.',
+  build(vis, solid) {
+    const p = straightPath();
+    standardRoad(vis, solid, p, 6, { rails: true });
+    // arch girders under the deck
+    for (const x of [-HW + 0.6, HW - 0.6]) {
+      const n = 12;
+      for (let k = 0; k < n; k++) {
+        const z0 = H - (k * TILE) / n, z1 = H - ((k + 1) * TILE) / n;
+        const a0 = Math.sin((k / n) * Math.PI) * 3, a1 = Math.sin(((k + 1) / n) * Math.PI) * 3;
+        const y0 = -DECK_T - 3.2 + a0, y1 = -DECK_T - 3.2 + a1;
+        vis.addQuadPts(v3(x, y0, z0), v3(x, y1, z1), v3(x, -DECK_T, z1), v3(x, -DECK_T, z0), COL.concreteDark);
+        vis.addQuadPts(v3(x, -DECK_T, z0), v3(x, -DECK_T, z1), v3(x, y1, z1), v3(x, y0, z0), COL.concreteDark);
+      }
+    }
+    for (const z of [H - 0.5, -H + 0.5]) {
+      const m = new Matrix4().makeTranslation(0, -DECK_T - 4, z);
+      vis.addBox(m, ROAD_W, 8, 1, COL.concrete);
+    }
+  },
+};
+
+// ---------------------------------------------------------------- loop
+// A "clothoid-like" loop: wide radius at the bottom (gentle on the car), tight
+// at the top. The lane drifts sideways so the exit passes beside the entry.
+const LOOP_RB = 10; // radius at the bottom
+const LOOP_RT = 6.5; // radius at the top
+const LANE = 3; // lane centre offset
+const LANE_HW = 2.5;
+const loopTable = (() => {
+  const N = 2000;
+  const rows: { s: number; a: number; y: number; phi: number }[] = [];
+  let a = 0, y = 0, s = 0;
+  for (let k = 0; k <= N; k++) {
+    const phi = (k / N) * Math.PI * 2;
+    rows.push({ s, a, y, phi });
+    const R = LOOP_RB + ((LOOP_RT - LOOP_RB) * (1 - Math.cos(phi))) / 2;
+    const dphi = (Math.PI * 2) / N;
+    const pm = phi + dphi / 2;
+    a += R * Math.cos(pm) * dphi;
+    y += R * Math.sin(pm) * dphi;
+    s += R * dphi;
+  }
+  return rows;
+})();
+const LOOP_ADV = loopTable[loopTable.length - 1].a; // forward displacement of the exit
+const LOOP_CIRC = loopTable[loopTable.length - 1].s;
+const LOOP_Z0 = LOOP_ADV / 2; // local z where the circle starts
+const LOOP_IN = H - LOOP_Z0; // straight length before / after the circle
+const loopLen = LOOP_IN * 2 + LOOP_CIRC;
+
+function loopCircle(s: number) {
+  let lo = 0, hi = loopTable.length - 1;
+  while (hi - lo > 1) {
+    const m = (lo + hi) >> 1;
+    if (loopTable[m].s <= s) lo = m;
+    else hi = m;
+  }
+  const A = loopTable[lo], B = loopTable[hi];
+  const f = (s - A.s) / Math.max(1e-9, B.s - A.s);
+  return { a: A.a + (B.a - A.a) * f, y: A.y + (B.y - A.y) * f, phi: A.phi + (B.phi - A.phi) * f };
+}
+
+/** The whole AI line / lane through the loop tile, edge to edge. */
+const loopLane: PathFn = (u) => {
+  const d = u * loopLen;
+  if (d <= LOOP_IN) return { p: v3(-LANE, 0, H - d), up: v3(0, 1, 0) };
+  if (d >= loopLen - LOOP_IN) return { p: v3(LANE, 0, -LOOP_Z0 - (d - (loopLen - LOOP_IN))), up: v3(0, 1, 0) };
+  const c = loopCircle(d - LOOP_IN);
+  const x = -LANE + (2 * LANE * c.phi) / (2 * Math.PI);
+  return {
+    p: v3(x, c.y, LOOP_Z0 - c.a),
+    up: v3(0, Math.cos(c.phi), Math.sin(c.phi)),
+    rigid: true,
+  };
+};
+const loopAI = loopLane;
+
+const loop: PieceDef = {
+  id: 'loop',
+  name: 'Loop',
+  group: 'stunt',
+  size: [1, 1],
+  connectors: [
+    { cell: [0, 0], side: 2, h: 0 },
+    { cell: [0, 0], side: 0, h: 0 },
+  ],
+  support: 'ground',
+  aiPath: loopAI,
+  mapPath: straightPath(),
+  ai: { minSpeed: 23, maxSpeed: 27 },
+  safe: false,
+  hint: 'Full vertical loop. Enter at speed (85+ km/h) or you will fall off!',
+  build(vis, solid) {
+    const lo = -LANE - LANE_HW, hi = -LANE + LANE_HW;
+    const zIn = LOOP_Z0 + 0.01;
+    // full-width deck narrowing into the left lane
+    const inPath = flatPath((u) => v3(0, 0, lerp(H, zIn, u)));
+    const outPath = flatPath((u) => v3(0, 0, lerp(-zIn, -H, u)));
+    sweepRoad(vis, solid, inPath, {
+      samples: 8,
+      left: (u) => lerp(-HW, lo, smooth(Math.max(0, (u - 0.3) / 0.7))),
+      right: (u) => lerp(HW, hi, smooth(Math.max(0, (u - 0.3) / 0.7))),
+      thickness: DECK_T,
+      topColor: asphaltTop,
+      sideColor: COL.concrete,
+    });
+    sweepRoad(vis, solid, outPath, {
+      samples: 8,
+      left: (u) => lerp(-hi, -HW, smooth(Math.min(1, u / 0.7))),
+      right: (u) => lerp(-lo, HW, smooth(Math.min(1, u / 0.7))),
+      thickness: DECK_T,
+      topColor: asphaltTop,
+      sideColor: COL.concrete,
+    });
+    edgeLines(vis, flatPath((u) => v3(0, 0, lerp(H, H - 3, u))), 1);
+    edgeLines(vis, flatPath((u) => v3(0, 0, lerp(-H + 3, -H, u))), 1);
+    // the loop itself (circle part only)
+    const u0 = LOOP_IN / loopLen, u1 = 1 - u0;
+    const circ: PathFn = (u) => loopLane(lerp(u0, u1, u));
+    const n = 110;
+    sweepRoad(vis, solid, circ, {
+      samples: n,
+      left: () => -LANE_HW,
+      right: () => LANE_HW,
+      thickness: 0.5,
+      topColor: () => COL.asphaltDark,
+      sideColor: COL.railStunt,
+      rails: { height: 0.8, width: 0.3, color: COL.railStunt, left: true, right: true, from: 0.04, to: 0.96 },
+    });
+    sweepStrip(vis, circ, n, () => -LANE_HW + 0.35, () => -LANE_HW + 0.65, () => COL.line);
+    sweepStrip(vis, circ, n, () => LANE_HW - 0.65, () => LANE_HW - 0.35, () => COL.line);
+    // support frame
+    const top = loopTable[(loopTable.length - 1) / 2].y;
+    for (const x of [-LANE - LANE_HW - 0.9, LANE + LANE_HW + 0.9]) {
+      for (const z of [-6, 6]) {
+        const m = new Matrix4().makeTranslation(x, top / 2, z);
+        vis.addBox(m, 0.6, top, 0.6, COL.pillar);
+      }
+      const m2 = new Matrix4().makeTranslation(x, top, 0);
+      vis.addBox(m2, 0.6, 0.6, 12.6, COL.pillar);
+    }
+    const m3 = new Matrix4().makeTranslation(0, top + 0.6, 0);
+    vis.addBox(m3, 2 * (LANE + LANE_HW + 0.9) + 0.6, 0.4, 0.6, COL.pillar);
+  },
+};
+
+// ---------------------------------------------------------------- corkscrew
+// A true helix (constant pitch) that rolls the car a full 360 degrees while
+// shifting it one lane (tile) sideways. On a constant helix the car can drive
+// straight ahead - the road itself carries it round. Footprint 2x2.
+const CORK_HW = 3.75;
+const CORK_A = Math.PI / 4; // angle between travel and helix axis
+const CORK_PITCH = TILE / Math.sin(CORK_A); // axis advance per turn
+const CORK_C = CORK_PITCH / (2 * Math.PI);
+const CORK_R = (CORK_PITCH * Math.tan(CORK_A)) / (2 * Math.PI);
+const CORK_HELIX_LEN = 2 * Math.PI * Math.hypot(CORK_R, CORK_C);
+
+function corkHelix(mirror: number): PathFn {
+  const ax = v3(mirror * Math.sin(CORK_A), 0, -Math.cos(CORK_A));
+  const e1 = v3(0, -1, 0);
+  const e2 = v3(-mirror * Math.sin(CORK_A), 0, -Math.cos(CORK_A));
+  const c0 = v3(-mirror * H, CORK_R, H);
+  return (v) => {
+    const th = v * Math.PI * 2;
+    const off = e1.clone().multiplyScalar(Math.cos(th)).addScaledVector(e2, Math.sin(th));
+    return {
+      p: c0.clone().addScaledVector(ax, CORK_C * th).addScaledVector(off, CORK_R),
+      up: off.clone().negate(),
+      rigid: true,
+    };
+  };
+}
+
+function corkAIPath(mirror: number): PathFn {
+  const helix = corkHelix(mirror);
+  const total = H * 2 + CORK_HELIX_LEN;
+  return (u) => {
+    const d = u * total;
+    if (d <= H) return { p: v3(-mirror * H, 0, TILE - d), up: v3(0, 1, 0) };
+    if (d >= total - H) return { p: v3(mirror * H, 0, -H - (d - (total - H))), up: v3(0, 1, 0) };
+    return helix((d - H) / CORK_HELIX_LEN);
+  };
+}
+
+function makeCork(id: string, name: string, mirror: number): PieceDef {
+  const helix = corkHelix(mirror);
+  const ai = corkAIPath(mirror);
+  return {
+    id,
+    name,
+    group: 'stunt',
+    size: [2, 2],
+    connectors: [
+      { cell: [mirror > 0 ? 0 : 1, 1], side: 2, h: 0 },
+      { cell: [mirror > 0 ? 1 : 0, 0], side: 0, h: 0 },
+    ],
+    support: 'ground',
+    aiPath: ai,
+    mapPath: flatPath((u) => {
+      const p = ai(u).p;
+      return v3(p.x, 0, p.z);
+    }),
+    ai: { minSpeed: 23, maxSpeed: 28 },
+    safe: false,
+    hint: 'The road rolls a full 360 degrees and moves you one lane over. Keep your speed up (85+ km/h)!',
+    build(vis, solid) {
+      const x0 = -mirror * H, x1 = mirror * H;
+      const inPath = flatPath((u) => v3(x0, 0, lerp(TILE, H, u)));
+      const outPath = flatPath((u) => v3(x1, 0, lerp(-H, -TILE, u)));
+      for (const [p, fwd] of [
+        [inPath, true],
+        [outPath, false],
+      ] as const) {
+        const t = (u: number) => smooth(Math.min(1, Math.max(0, fwd ? (u - 0.5) / 0.5 : 1 - u / 0.5)));
+        sweepRoad(vis, solid, p, {
+          samples: 6,
+          left: (u) => lerp(-HW, -CORK_HW, t(u)),
+          right: (u) => lerp(HW, CORK_HW, t(u)),
+          thickness: DECK_T,
+          topColor: asphaltTop,
+          sideColor: COL.concrete,
+        });
+        edgeLines(vis, p, 2);
+      }
+      const n = 140;
+      sweepRoad(vis, solid, helix, {
+        samples: n,
+        left: () => -CORK_HW,
+        right: () => CORK_HW,
+        thickness: 0.5,
+        topColor: () => COL.asphaltDark,
+        sideColor: COL.railStunt,
+        rails: { height: 0.8, width: 0.3, color: COL.railStunt, left: true, right: true, from: 0.03, to: 0.97 },
+      });
+      sweepStrip(vis, helix, n, () => -CORK_HW + 0.3, () => -CORK_HW + 0.6, () => COL.line);
+      sweepStrip(vis, helix, n, () => CORK_HW - 0.6, () => CORK_HW - 0.3, () => COL.line);
+      // support struts (visual only)
+      for (const v of [0.3, 0.42, 0.5, 0.58, 0.7]) {
+        const f = helix(v);
+        const pt = f.p.clone().addScaledVector(f.up, -0.5);
+        if (pt.y < 2.5) continue;
+        const m = new Matrix4().makeTranslation(pt.x, pt.y / 2, pt.z);
+        vis.addBox(m, 0.5, pt.y, 0.5, COL.pillar);
+      }
+    },
+  };
+}
+
+const cork = makeCork('cork', 'Corkscrew (right)', 1);
+const corkl = makeCork('corkl', 'Corkscrew (left)', -1);
+
+// ---------------------------------------------------------------- jumps
+const KICK_SLOPE = Math.tan((12 * Math.PI) / 180);
+const KICK_A = KICK_SLOPE / (2 * H);
+/** Height of the kicker at distance s (0..TILE) from its low end. */
+export function kickerY(s: number) {
+  if (s <= H) return KICK_A * s * s;
+  return KICK_A * H * H + KICK_SLOPE * (s - H);
+}
+export const KICKER_LIP = kickerY(TILE);
+export const KICKER_SLOPE = KICK_SLOPE;
+
+const kickerPath = straightPath((u) => kickerY(u * TILE));
+const kicker: PieceDef = {
+  id: 'kicker',
+  name: 'Jump ramp',
+  group: 'stunt',
+  size: [1, 1],
+  connectors: [
+    { cell: [0, 0], side: 2, h: 0 },
+    { cell: [0, 0], side: 0, h: 0 },
+  ],
+  support: 'ground',
+  groundY: (_x, z) => kickerY(H - z),
+  aiPath: kickerPath,
+  mapPath: kickerPath,
+  ai: { kicker: true },
+  safe: false,
+  hint: 'Launch ramp. Put a gap after it and a second ramp (turned around) as landing.',
+  build(vis, solid) {
+    sweepRoad(vis, solid, kickerPath, {
+      samples: 14,
+      left: () => -HW,
+      right: () => HW,
+      thickness: DECK_T,
+      topColor: asphaltTop,
+      sideColor: COL.concrete,
+    });
+    edgeLines(vis, kickerPath, 14);
+    // chevrons near the lip
+    sweepStrip(vis, kickerPath, 14, () => -HW + 0.8, () => HW - 0.8, (u, i) => (u > 0.75 ? (i % 2 ? COL.lip : COL.lipDark) : null), 0.035);
+  },
+};
+
+const gapPath = straightPath(() => KICKER_LIP);
+const gapw: PieceDef = {
+  id: 'gapw',
+  name: 'Water gap',
+  group: 'stunt',
+  size: [1, 1],
+  connectors: [
+    { cell: [0, 0], side: 2, h: 0 },
+    { cell: [0, 0], side: 0, h: 0 },
+  ],
+  support: 'dig-water',
+  aiPath: gapPath,
+  mapPath: straightPath(),
+  ai: { gap: true },
+  safe: false,
+  hint: 'Water to jump over. Needs a jump ramp before and after.',
+  build() {},
+};
+
+const gapc: PieceDef = {
+  ...gapw,
+  id: 'gapc',
+  name: 'Chasm',
+  support: 'dig-chasm',
+  hint: 'A deep chasm to jump over. Needs a jump ramp before and after.',
+};
+
+// ---------------------------------------------------------------- registry
+export const PIECES: Record<string, PieceDef> = Object.fromEntries(
+  [start, straight, curve, curve2, slope, ramp, elevated, bridge, loop, cork, corkl, kicker, gapw, gapc].map((p) => [p.id, p]),
+);
+
+export const PALETTE_ORDER = ['start', 'straight', 'curve', 'curve2', 'slope', 'ramp', 'elevated', 'bridge', 'loop', 'cork', 'corkl', 'kicker', 'gapw', 'gapc'];
+
+export function getPiece(id: string): PieceDef {
+  const p = PIECES[id];
+  if (!p) throw new Error('Unknown piece ' + id);
+  return p;
+}
