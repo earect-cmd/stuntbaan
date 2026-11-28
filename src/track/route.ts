@@ -100,6 +100,19 @@ export function validate(track: TrackData): Validation {
         if (!visited.has(i)) warnings.push({ msg: `${p.def.name} is not part of the circuit`, cells: [p.cells[0]] });
       });
       if (route.length < 4) errors.push({ msg: 'Circuit is too short', cells: [] });
+      // stunts need speed: warn when there is too little run-up
+      route.forEach((e, k) => {
+        const d = placements[e.pl].def;
+        const needsSpeed = (d.ai?.kicker && !e.reversed) || !!d.ai?.minSpeed;
+        if (!needsSpeed) return;
+        for (let b = 1; b <= 2; b++) {
+          const prev = placements[route[(k - b + route.length) % route.length].pl].def;
+          if (prev.id === 'curve' || prev.ai?.minSpeed || prev.ai?.gap) {
+            warnings.push({ msg: `${d.name}: give it at least 2 straight pieces of run-up`, cells: [placements[e.pl].cells[0]] });
+            break;
+          }
+        }
+      });
     }
   }
   return { ok: errors.length === 0, errors, warnings, placements, route, occ };

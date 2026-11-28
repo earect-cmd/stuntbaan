@@ -18,6 +18,7 @@ const check = (name, ok, info = '') => {
 const browser = await puppeteer.launch({
   executablePath: EDGE,
   headless: true,
+  protocolTimeout: 900000,
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required', '--no-first-run'],
 });
 
@@ -188,6 +189,50 @@ const state = (page) =>
   await page.touchscreen.touchEnd();
   check('phone: on-screen gas button drives the car', s && s.speed > 30, `speed ${s?.speed.toFixed(0)}`);
   check('no errors in the console (phone)', page.errors.length === 0, page.errors.slice(0, 3).join(' | '));
+  await page.close();
+}
+
+// ------------------------------------------------------------ full race: finish, results, ghost
+{
+  const page = await newPage({ width: 960, height: 540 });
+  await page.evaluate(() => localStorage.setItem('stuntbaan.settings', JSON.stringify({ quality: 'low', sound: false })));
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForFunction(() => window.__app, { timeout: 60000 });
+  // a short one-lap circuit with a jump
+  const start = async (ghost) =>
+    page.evaluate(async (ghost) => {
+      const { TrackTurtle } = await import('/src/track/turtle.ts');
+      const t = new TrackTurtle(10, 16, 0);
+      t.add('start').s(2).R().s(1).jump('gapw').s(1).R().close();
+      const track = t.toTrack({ id: 'e2e-short', name: 'E2E short', laps: 1 });
+      const inp = window.__app.input;
+      if (!inp.__origRead) inp.__origRead = inp.read.bind(inp);
+      inp.read = inp.__origRead;
+      await window.__app.startRace({ track, ai: null, ghost });
+      if (!window.__app.session) return 'no session';
+      // let the AI drive the player's car (stands in for a human)
+      const { AIDriver } = await import('/src/game/ai.ts');
+      const s = window.__app.session;
+      const ai = new AIDriver(s.race.route, 2, s.race.player.vehicle.cfg.grip);
+      ai.resetTo(s.race.player.sampleIdx);
+      window.__app.input.read = (dt) => ai.drive(s.race.player.vehicle, dt);
+    }, ghost);
+  await start(false);
+  await page.waitForFunction(() => document.body.innerText.includes('Finished!'), { timeout: 600000, polling: 500 });
+  await shot(page, '40-results');
+  check('race can be finished and shows the results screen', true);
+  await page.click('::-p-text(Yes)');
+  await page.waitForSelector('::-p-text(Ghost saved)');
+  check('ghost can be saved after the race', true);
+  const r2 = await start(true);
+  if (r2) console.log('start failed:', r2, page.errors);
+  await page.waitForFunction(() => window.__app.session && window.__app.session.race.time > 4, { timeout: 120000, polling: 100 });
+  await shot(page, '41-vs-ghost');
+  const hasGhost = await page.evaluate(() => !!document.querySelector('.hud') && [...document.querySelectorAll('.chip small')].some((e) => e.textContent === 'Ghost'));
+  check('racing against the saved ghost', hasGhost);
+  const best = await page.evaluate(async () => (await (await import('/src/storage/db.ts')).getBest('e2e-short'))?.time);
+  check('best time is stored', best > 0, `best ${best?.toFixed(2)} s`);
+  check('no errors in the console (full race)', page.errors.length === 0, page.errors.slice(0, 3).join(' | '));
   await page.close();
 }
 
