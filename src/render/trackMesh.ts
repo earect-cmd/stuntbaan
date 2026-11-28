@@ -22,7 +22,7 @@ import { cellKey } from '../track/layout';
 import type { MeshData } from '../track/mesh';
 import type { Quality } from './scene';
 
-const GRASS = [new Color('#a8d89a'), new Color('#9bd08e'), new Color('#b5e0a2'), new Color('#93c98a')];
+const GRASS = [new Color('#94d184'), new Color('#86c878'), new Color('#a3d98e'), new Color('#7fc076')];
 const SAND = new Color('#f3e1b8');
 const ROCK = new Color('#c7bfb4');
 const DIRT = new Color('#b9a58e');

@@ -573,3 +573,43 @@ input[type='range'] {
   font-size: 13px;
   font-weight: 800;
 }
+
+/* small landscape phones */
+@media (max-height: 460px) {
+  .chip {
+    font-size: 14px;
+    padding: 4px 9px;
+    border-radius: 10px;
+  }
+  .chip.big {
+    font-size: 19px;
+  }
+  .chip small {
+    font-size: 9px;
+  }
+  .speedo .v {
+    font-size: 32px;
+  }
+  .hud-buttons .btn {
+    min-height: 38px;
+    width: 38px;
+    font-size: 16px;
+  }
+  .title {
+    font-size: 44px;
+  }
+  .btn {
+    min-height: 46px;
+    font-size: 16px;
+  }
+  .menu-col {
+    gap: 8px;
+  }
+  .panel {
+    padding: 12px 14px;
+  }
+  .cards {
+    max-height: 70vh;
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  }
+}

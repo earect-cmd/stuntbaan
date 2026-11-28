@@ -794,9 +794,28 @@ export function openEditor(root: HTMLElement, host: EditorHost, initial?: TrackD
   refreshUI();
   const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => resize()) : null;
   ro?.observe(el);
+  // small hook for the automated browser tests (scripts/e2e.mjs)
+  const dbg = window as unknown as { __editor?: unknown };
+  dbg.__editor = {
+    get track() {
+      return track;
+    },
+    select(id: string, r: number) {
+      selected = id;
+      rot = r;
+      lastPlaced = -1;
+      setTool('place');
+      refreshUI();
+    },
+    cellCenter(i: number, j: number) {
+      const r = canvas.getBoundingClientRect();
+      return { x: r.left + view.ox + (i + 0.5) * view.scale, y: r.top + view.oy + (j + 0.5) * view.scale };
+    },
+  };
 
   return {
     close() {
+      delete dbg.__editor;
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('resize', resize);

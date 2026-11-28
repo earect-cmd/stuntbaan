@@ -49,7 +49,7 @@ export class GameRenderer {
     this.scene.fog = new Fog(SKY.horizon.clone(), 260, 1500);
     this.scene.background = SKY.horizon.clone();
 
-    this.hemi = new HemisphereLight(new Color('#eaf4ff'), new Color('#b9d7a8'), 1.25);
+    this.hemi = new HemisphereLight(new Color('#eaf4ff'), new Color('#cfe0bf'), 1.2);
     this.scene.add(this.hemi);
     this.sun = new DirectionalLight(new Color('#fff1dc'), 2.1);
     this.sun.position.set(-120, 220, 90);
@@ -84,8 +84,8 @@ export class GameRenderer {
       (this.sun.shadow as { map: unknown }).map = null;
     }
     const fog = this.scene.fog as Fog;
-    fog.near = q === 'high' ? 300 : 200;
-    fog.far = q === 'high' ? 1600 : 900;
+    fog.near = q === 'high' ? 420 : 260;
+    fog.far = q === 'high' ? 1900 : 1100;
     this.camera.far = fog.far + 200;
     this.camera.updateProjectionMatrix();
     this.resize();
