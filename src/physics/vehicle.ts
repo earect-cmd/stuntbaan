@@ -31,6 +31,8 @@ export interface WheelState {
 
 const _v = new Vector3();
 const _q = new Quaternion();
+/** Share of tyre grip the brakes may always use, also while cornering (ABS). */
+const BRAKE_SHARE = 0.65;
 /** Scratch objects reused every physics step. */
 const S = {
   pos: new Vector3(), q: new Quaternion(), lin: new Vector3(), ang: new Vector3(), com: new Vector3(),
@@ -291,11 +293,18 @@ export class Vehicle {
           fLat *= k;
           fLong *= k;
         } else {
-          // "traction control / ABS": cornering grip has priority over
-          // driving and braking, so the car does not spin under power
+          // "traction control": cornering grip has priority over driving
+          // force, so the car does not spin under power...
           if (Math.abs(fLat) > fmax) fLat = Math.sign(fLat) * fmax;
           const room = Math.sqrt(Math.max(0, fmax * fmax - fLat * fLat));
-          fLong = Math.max(-room, Math.min(room, fLong));
+          // ...but "ABS" shares the grip when braking: up to 65 % of it stays
+          // available for the brakes, so you can brake and steer at once
+          const lim = brake > 0 ? Math.max(room, fmax * BRAKE_SHARE) : room;
+          fLong = Math.max(-lim, Math.min(lim, fLong));
+          if (lim > room) {
+            const latRoom = Math.sqrt(Math.max(0, fmax * fmax - fLong * fLong));
+            fLat = Math.max(-latRoom, Math.min(latRoom, fLat));
+          }
         }
         w.slip = Math.min(1, (tot - fmax) / (fmax + 1) + Math.abs(vLat) * 0.1);
       } else w.slip = Math.min(1, Math.abs(vLat) * 0.08);

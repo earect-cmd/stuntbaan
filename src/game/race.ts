@@ -214,7 +214,7 @@ export class Race {
     // ---- checkpoints
     if (!car.finished) {
       car.sampleIdx = trackSample(this.route, pos, car.sampleIdx, 8, 30);
-      const seg = segAt(this.route, pos.x, pos.z);
+      const seg = segAt(this.route, pos.x, pos.z, pos.y);
       const nxt = (car.cp + 1) % n;
       car.hint = '';
       if (seg === nxt) {

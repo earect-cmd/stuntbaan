@@ -20,6 +20,13 @@ function hills(): TrackData {
   return t.toTrack({ id: 'hills', name: 'Hilltop Run', laps: 2, difficulty: 2, hills: [] });
 }
 
+function figure8(): TrackData {
+  // the raised road crosses the start straight on a bridge (cell 10,17)
+  const t = new TrackTurtle(10, 20, 0);
+  t.add('start').s(5).R().s(2).R().s(2).R().up(true).add('elevated').add('elevated').add('elevated').down(true).close();
+  return t.toTrack({ id: 'figure8', name: 'Figure Eight', laps: 2, difficulty: 2 });
+}
+
 function canyon(): TrackData {
   const t = new TrackTurtle(5, 22, 0);
   t.add('start').s(3).jump('gapw').s(1).R(true).s(3).R().s(2).jump('gapc').s(2).R(true).close();
@@ -44,4 +51,4 @@ function grand(): TrackData {
   return t.toTrack({ id: 'grand', name: 'Grand Stunt Tour', laps: 1, difficulty: 5 });
 }
 
-export const BUILTIN_TRACKS: TrackData[] = [meadow(), hills(), canyon(), lake(), twister(), grand()];
+export const BUILTIN_TRACKS: TrackData[] = [meadow(), hills(), figure8(), canyon(), lake(), twister(), grand()];

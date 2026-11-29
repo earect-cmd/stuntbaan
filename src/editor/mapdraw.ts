@@ -123,7 +123,8 @@ export function drawTrackMap(ctx: CanvasRenderingContext2D, track: TrackData, vi
   }
 
   // ---- pieces
-  const pls = piecesOf(track).map(safePlace).filter((p): p is Placement => !!p);
+  // lower roads first, so a raised road at a crossing is drawn on top
+  const pls = piecesOf(track).map(safePlace).filter((p): p is Placement => !!p).sort((a, b) => a.piece.e - b.piece.e);
   for (const pl of pls) drawPieceGround(ctx, pl, view);
   for (const pl of pls) drawPiece(ctx, pl, view);
 

@@ -120,6 +120,9 @@ Voeg het object toe aan de lijst onderaan (`PIECES`) en aan `PALETTE_ORDER`. De 
 - **Opslag**: circuits, beste tijden en ghosts in IndexedDB, instellingen in localStorage. Alles blijft op het toestel; geen server, geen account.
 - **Offline**: een service worker (vite-plugin-pwa) bewaart alle bestanden na het eerste bezoek.
 
+- **Kruisingen**: een verhoogde weg (*Raised road* of *Ramp on pillars*) mag in de editor over een gewone weg heen, zolang hij minstens één niveau hoger ligt. Leg de verhoogde weg dwars over de weg eronder (of een weg onder een verhoogde weg); de editor laat dan beide staan. De pijlers schuiven vanzelf opzij, en de checkpoints weten op welke van de twee wegen je rijdt. Het circuit *Figure Eight* is een voorbeeld.
+- **Remmen in bochten**: de banden verdelen hun grip zoals ABS. Je kunt dus remmen en tegelijk sturen; gasgeven in een bocht blijft beperkt zodat je niet spint.
+
 ### Keuzes die afwijken van het originele idee
 
 - De **kurkentrekker** is een echte helix die je één baan opzij zet (er is een linkse en een rechtse versie). Een weg die alleen om zijn as draait, kan een auto natuurkundig niet ondersteboven vasthouden; een helix wel.

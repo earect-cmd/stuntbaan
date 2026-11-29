@@ -19,6 +19,12 @@ import { MeshData, PathFn, flatPath, sweepRoad, sweepStrip } from './mesh';
 
 export type Support = 'ground' | 'pillars' | 'dig-water' | 'dig-chasm';
 
+/** Extra information the builder gives a piece while it builds its geometry. */
+export interface BuildContext {
+  /** False when a pillar at local (x, z) would stand on a road passing underneath. */
+  pillarClear(x: number, z: number): boolean;
+}
+
 export interface Connector {
   /** Footprint cell offset (unrotated). */
   cell: [number, number];
@@ -58,8 +64,14 @@ export interface PieceDef {
   ai?: PieceAI;
   /** Pieces that can be a respawn point. */
   safe: boolean;
-  build(vis: MeshData, solid: MeshData): void;
+  build(vis: MeshData, solid: MeshData, ctx?: BuildContext): void;
   isStart?: boolean;
+  /**
+   * Plain road that may cross another road in the same cell: a raised piece
+   * (support 'pillars') can pass over a lower crossable piece when it is at
+   * least one level higher.
+   */
+  crossable?: boolean;
   /** Short hint shown in the editor. */
   hint: string;
 }
@@ -126,14 +138,27 @@ function standardRoad(vis: MeshData, solid: MeshData, path: PathFn, samples: num
   if (opts.dashes !== false) centerDashes(vis, path, samples % 10 === 0 ? samples : 10);
 }
 
-/** Pillars under a path at the given parameters, reaching deep into the ground. */
-function pillars(vis: MeshData, solid: MeshData, path: PathFn, us: number[], twin = true) {
+/**
+ * Pillars under a path at the given parameters, reaching deep into the ground.
+ * Where a road passes underneath, the pillars move along the deck to either
+ * side of it (or are left out).
+ */
+function pillars(vis: MeshData, solid: MeshData, path: PathFn, us: number[], twin = true, ctx?: BuildContext) {
+  const xs = twin ? [-HW + 1.2, HW - 1.2] : [0];
+  const clearAt = (u: number) => !ctx || xs.every((x) => {
+    const p = path(u).p;
+    return ctx.pillarClear(p.x + x, p.z);
+  });
+  const spots: number[] = [];
   for (const u of us) {
+    if (clearAt(u)) spots.push(u);
+    else for (const alt of [u - 0.3, u + 0.3]) if (alt >= 0 && alt <= 1 && clearAt(alt)) spots.push(alt);
+  }
+  for (const u of spots) {
     const p = path(u).p;
     const top = p.y - DECK_T;
     const bottom = -40;
     const h = top - bottom;
-    const xs = twin ? [-HW + 1.2, HW - 1.2] : [0];
     for (const x of xs) {
       const m = new Matrix4().makeTranslation(p.x + x, bottom + h / 2, p.z);
       vis.addBox(m, 1.1, h, 1.1, COL.pillar);
@@ -149,6 +174,7 @@ function pillars(vis: MeshData, solid: MeshData, path: PathFn, us: number[], twi
 // ---------------------------------------------------------------- straight
 const straight: PieceDef = {
   id: 'straight',
+  crossable: true,
   name: 'Straight',
   group: 'road',
   size: [1, 1],
@@ -220,6 +246,7 @@ function arcPath(cx: number, cz: number, R: number): PathFn {
 const curvePath = arcPath(H, H, H);
 const curve: PieceDef = {
   id: 'curve',
+  crossable: true,
   name: 'Sharp curve',
   group: 'road',
   size: [1, 1],
@@ -243,6 +270,7 @@ const wideR = TILE * 1.5;
 const curve2Path = arcPath(TILE, TILE, wideR);
 const curve2: PieceDef = {
   id: 'curve2',
+  crossable: true,
   name: 'Wide curve',
   group: 'road',
   size: [2, 2],
@@ -269,6 +297,7 @@ const slopeH = (u: number) => LEVEL_H * (u < 0.5 ? 2 * u * u : 1 - 2 * (1 - u) *
 const slopePath = straightPath(slopeH);
 const slope: PieceDef = {
   id: 'slope',
+  crossable: true,
   name: 'Hill (up 1)',
   group: 'height',
   size: [1, 1],
@@ -292,9 +321,9 @@ const ramp: PieceDef = {
   id: 'ramp',
   name: 'Ramp on pillars',
   support: 'pillars',
-  groundY: undefined,
+  // (for a piece on pillars groundY is the deck height: keeps the ground just below it)
   hint: 'Raised road climbing one level, on pillars.',
-  build(vis, solid) {
+  build(vis, solid, ctx) {
     sweepRoad(vis, solid, slopePath, {
       samples: 20,
       left: () => -HW,
@@ -306,7 +335,7 @@ const ramp: PieceDef = {
     });
     edgeLines(vis, slopePath, 20);
     centerDashes(vis, slopePath, 20);
-    pillars(vis, solid, slopePath, [0.5, 1]);
+    pillars(vis, solid, slopePath, [0.5, 1], true, ctx);
   },
 };
 
@@ -317,16 +346,17 @@ const elevated: PieceDef = {
   group: 'height',
   support: 'pillars',
   hint: 'Straight road on pillars. Raise its level with the height tool.',
-  build(vis, solid) {
+  build(vis, solid, ctx) {
     const p = straightPath();
     standardRoad(vis, solid, p, 6, { rails: true });
-    pillars(vis, solid, p, [0.5]);
+    pillars(vis, solid, p, [0.5], true, ctx);
   },
 };
 
 const bridge: PieceDef = {
   ...straight,
   id: 'bridge',
+  crossable: false,
   name: 'Bridge',
   group: 'height',
   support: 'dig-water',

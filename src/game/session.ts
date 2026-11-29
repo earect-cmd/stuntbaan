@@ -60,7 +60,7 @@ class GhostTracker {
     const R = this.race.route;
     const n = R.entries.length;
     this.idx = trackSample(R, p, this.idx, 10, 40);
-    const seg = segAt(R, p.x, p.z);
+    const seg = segAt(R, p.x, p.z, p.y);
     if (!this.done && seg === (this.cp + 1) % n) {
       this.cp = seg;
       this.cpTimes[this.lap * n + seg] = t;

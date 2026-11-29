@@ -1,5 +1,5 @@
 import './editor.css';
-import { place } from '../track/layout';
+import { canStack, place, sharesEdge } from '../track/layout';
 import { rotatedSize } from '../track/layout';
 import { PALETTE_ORDER, PIECES, getPiece } from '../track/pieces';
 import { Validation, validate } from '../track/route';
@@ -32,12 +32,45 @@ export function pieceCells(track: TrackData, idx: number): [number, number][] {
   return pl ? pl.cells : [[i, j]];
 }
 
-/** Index of the piece covering cell (i, j), or -1. */
+/** Indices of all pieces covering cell (i, j) (two at a crossing). */
+export function piecesAt(track: TrackData, i: number, j: number): number[] {
+  const out: number[] = [];
+  for (let k = 0; k < track.pieces.length; k++) if (pieceCells(track, k).some(([a, b]) => a === i && b === j)) out.push(k);
+  return out;
+}
+
+/** Index of the piece covering cell (i, j) - the highest one at a crossing - or -1. */
 export function pieceIndexAt(track: TrackData, i: number, j: number): number {
-  for (let k = track.pieces.length - 1; k >= 0; k--) {
-    if (pieceCells(track, k).some(([a, b]) => a === i && b === j)) return k;
+  let best = -1;
+  for (const k of piecesAt(track, i, j)) if (best < 0 || track.pieces[k][4] >= track.pieces[best][4]) best = k;
+  return best;
+}
+
+function placementOf(track: TrackData, k: number) {
+  const [id, i, j, r, e] = track.pieces[k];
+  return safePlace({ id, i, j, r, e });
+}
+
+/** Indices of pieces overlapping a footprint. */
+function overlapping(track: TrackData, i0: number, j0: number, rw: number, rl: number, skip = -1): number[] {
+  const out: number[] = [];
+  for (let k = 0; k < track.pieces.length; k++) {
+    if (k === skip) continue;
+    if (pieceCells(track, k).some(([a, b]) => a >= i0 && a < i0 + rw && b >= j0 && b < j0 + rl)) out.push(k);
   }
-  return -1;
+  return out;
+}
+
+/** Removes the pieces in `ks` that cannot cross piece `idx`; returns the new index of `idx`. */
+function removeUnstackable(track: TrackData, idx: number, ks: number[]): number {
+  const me = placementOf(track, idx);
+  const piece = track.pieces[idx];
+  for (const k of [...ks].sort((a, b) => b - a)) {
+    const other = placementOf(track, k);
+    if (me && other && canStack(me, other)) continue;
+    track.pieces.splice(k, 1);
+  }
+  return track.pieces.indexOf(piece);
 }
 
 /** Top-left anchor and size of a piece footprint centred on cell (ci, cj), clamped to the grid. */
@@ -48,61 +81,71 @@ export function footprintAt(track: TrackData, id: string, ci: number, cj: number
   return { i0, j0, rw, rl };
 }
 
-function removeOverlapping(track: TrackData, i0: number, j0: number, rw: number, rl: number, keep = -1): number {
-  let removedE = -1;
-  for (let k = track.pieces.length - 1; k >= 0; k--) {
-    if (k === keep) continue;
-    const hit = pieceCells(track, k).some(([a, b]) => a >= i0 && a < i0 + rw && b >= j0 && b < j0 + rl);
-    if (hit) {
-      removedE = track.pieces[k][4];
-      track.pieces.splice(k, 1);
-      if (keep > k) keep--;
-    }
-  }
-  return removedE;
-}
-
 /**
  * Picks an elevation for piece `idx` so that it lines up with a neighbouring
  * piece it connects to. Keeps the current elevation when nothing connects.
  */
-export function autoElevate(track: TrackData, idx: number): void {
+export function autoElevate(track: TrackData, idx: number): boolean {
   const [id, i, j, r, e] = track.pieces[idx];
   const def = PIECES[id];
-  if (!def) return;
+  if (!def) return false;
   const me = place({ id, i, j, r, e: 0 });
   for (let k = 0; k < me.conns.length; k++) {
     const c = me.conns[k];
-    const q = pieceIndexAt(track, c.next[0], c.next[1]);
-    if (q < 0 || q === idx) continue;
-    const [qid, qi, qj, qr, qe] = track.pieces[q];
-    const other = safePlace({ id: qid, i: qi, j: qj, r: qr, e: qe });
-    if (!other) continue;
-    const back = (c.dir + 2) % 4;
-    const qc = other.conns.find((oc) => oc.dir === back && oc.edge.distanceTo(c.edge) < 0.5);
-    if (!qc) continue;
-    const want = qc.height - def.connectors[k].h;
-    if (want >= 0 && want <= MAX_ELEVATION) {
-      track.pieces[idx][4] = want;
-      return;
+    for (const q of piecesAt(track, c.next[0], c.next[1])) {
+      if (q === idx) continue;
+      const other = placementOf(track, q);
+      if (!other) continue;
+      const back = (c.dir + 2) % 4;
+      const qc = other.conns.find((oc) => oc.dir === back && oc.edge.distanceTo(c.edge) < 0.5);
+      if (!qc) continue;
+      const want = qc.height - def.connectors[k].h;
+      if (want >= 0 && want <= MAX_ELEVATION) {
+        track.pieces[idx][4] = want;
+        return true;
+      }
     }
   }
   if (def.support === 'pillars' && e === 0) track.pieces[idx][4] = 1;
+  return false;
 }
 
 /**
  * Places a piece centred on cell (ci, cj). Pieces under its footprint are
- * replaced. A new start/finish replaces the old one. Returns the new index.
+ * replaced - except at a crossing: a raised road may pass over a road that
+ * runs the other way (and a road may be laid under a raised one). A new
+ * start/finish replaces the old one. Returns the new index.
  */
 export function placePiece(track: TrackData, id: string, ci: number, cj: number, r: number): number {
   const { i0, j0, rw, rl } = footprintAt(track, id, ci, cj, r);
   if (getPiece(id).isStart) {
     for (let k = track.pieces.length - 1; k >= 0; k--) if (PIECES[track.pieces[k][0]]?.isStart) track.pieces.splice(k, 1);
   }
-  const removedE = removeOverlapping(track, i0, j0, rw, rl);
-  track.pieces.push([id, i0, j0, ((r % 4) + 4) % 4, Math.max(0, removedE)]);
-  const idx = track.pieces.length - 1;
-  autoElevate(track, idx);
+  const rr = ((r % 4) + 4) % 4;
+  const under = overlapping(track, i0, j0, rw, rl);
+  const probe = place({ id, i: i0, j: j0, r: rr, e: 0 });
+  // a piece that runs the same way as the new one is being replaced: keep its level
+  const same = under.filter((k) => {
+    const o = placementOf(track, k);
+    return !o || sharesEdge(probe, o);
+  });
+  const crossing = under.filter((k) => !same.includes(k));
+  const e0 = same.length ? track.pieces[same[0]][4] : 0;
+  track.pieces.push([id, i0, j0, rr, e0]);
+  let idx = track.pieces.length - 1;
+  const linked = autoElevate(track, idx);
+  if (!linked && crossing.length && !same.length) {
+    // no neighbour decides the level: go over or under the crossing road
+    const def = getPiece(id);
+    let top = 0;
+    for (const k of crossing) {
+      const o = placementOf(track, k);
+      if (o) top = Math.max(top, ...o.conns.map((c) => c.height));
+    }
+    if (def.support === 'pillars') track.pieces[idx][4] = Math.min(MAX_ELEVATION, top + 1);
+    else track.pieces[idx][4] = 0;
+  }
+  idx = removeUnstackable(track, idx, under);
   return idx;
 }
 
@@ -111,13 +154,12 @@ export function rotatePiece(track: TrackData, idx: number): number {
   const p = track.pieces[idx];
   const r = (p[3] + 1) % 4;
   const { i0, j0, rw, rl } = footprintAt(track, p[0], p[1], p[2], r);
-  removeOverlapping(track, i0, j0, rw, rl, idx);
-  const newIdx = track.pieces.indexOf(p);
+  const under = overlapping(track, i0, j0, rw, rl, idx);
   p[1] = i0;
   p[2] = j0;
   p[3] = r;
-  autoElevate(track, newIdx);
-  return newIdx;
+  autoElevate(track, idx);
+  return removeUnstackable(track, idx, under);
 }
 
 /** Removes the piece covering (i, j). */

@@ -1,7 +1,8 @@
 import { Vector3 } from 'three';
 import { DIRS, TILE } from '../core/constants';
 import { TrackData, piecesOf } from './types';
-import { Placement, cellKey, occupancy, place } from './layout';
+import { Placement, canStack, cellKey, levelRange, occupancy, place } from './layout';
+import { LEVEL_H } from '../core/constants';
 import { PIECES } from './pieces';
 
 export interface Issue {
@@ -22,7 +23,7 @@ export interface Validation {
   warnings: Issue[];
   placements: Placement[];
   route: RouteEntry[];
-  occ: Map<string, number>;
+  occ: Map<string, number[]>;
 }
 
 /** Checks that the track forms one closed, connected circuit with one start/finish. */
@@ -37,17 +38,22 @@ export function validate(track: TrackData): Validation {
     }
     placements.push(place(pp));
   }
-  // bounds + overlap
-  const seen = new Map<string, number>();
-  placements.forEach((p, idx) => {
+  // bounds + overlap (two pieces may only share a cell as a crossing)
+  placements.forEach((p) => {
     for (const [i, j] of p.cells) {
       if (i < 0 || j < 0 || i >= track.size || j >= track.size) errors.push({ msg: 'Piece outside the grid', cells: [[i, j]] });
-      const k = cellKey(i, j);
-      if (seen.has(k)) errors.push({ msg: 'Two pieces overlap', cells: [[i, j]] });
-      seen.set(k, idx);
     }
   });
   const occ = occupancy(placements);
+  for (const [k, list] of occ) {
+    if (list.length < 2) continue;
+    let ok = true;
+    for (let a = 0; a < list.length; a++) for (let b = a + 1; b < list.length; b++) if (!canStack(placements[list[a]], placements[list[b]])) ok = false;
+    if (!ok) {
+      const [i, j] = k.split(',').map(Number);
+      errors.push({ msg: 'Two pieces overlap (a crossing needs a raised road at least one level higher)', cells: [[i, j]] });
+    }
+  }
   const starts = placements.map((p, i) => (p.def.isStart ? i : -1)).filter((i) => i >= 0);
   const route: RouteEntry[] = [];
   if (starts.length === 0) errors.push({ msg: 'No start/finish piece', cells: [] });
@@ -63,18 +69,28 @@ export function validate(track: TrackData): Validation {
       const P = placements[cur];
       const c = P.conns[exitConn];
       const nk = cellKey(c.next[0], c.next[1]);
-      const qi = occ.get(nk);
-      if (qi === undefined) {
+      const cands = occ.get(nk) ?? [];
+      if (cands.length === 0) {
         errors.push({ msg: 'Road ends here (open end)', cells: [P.cells[0], c.next] });
         break;
       }
-      const Q = placements[qi];
+      // at a crossing two pieces share the cell: take the one whose connector
+      // meets this one (preferably at the same height)
       const back = (c.dir + 2) % 4;
-      const m = Q.conns.findIndex((qc) => qc.dir === back && qc.edge.distanceTo(c.edge) < 0.5);
+      let qi = -1, m = -1;
+      for (const cand of cands) {
+        const mm = placements[cand].conns.findIndex((qc) => qc.dir === back && qc.edge.distanceTo(c.edge) < 0.5);
+        if (mm < 0) continue;
+        if (qi < 0 || placements[cand].conns[mm].height === c.height) {
+          qi = cand;
+          m = mm;
+        }
+      }
       if (m < 0) {
         errors.push({ msg: 'Pieces do not connect', cells: [P.cells[0], c.next] });
         break;
       }
+      const Q = placements[qi];
       if (Q.conns[m].height !== c.height) {
         errors.push({
           msg: `Height mismatch (${c.height} vs ${Q.conns[m].height})`,
@@ -149,7 +165,7 @@ export interface Route {
   /** First sample index of each route segment. */
   segStart: number[];
   placements: Placement[];
-  occ: Map<string, number>;
+  occ: Map<string, number[]>;
 }
 
 const SPACING = 1.5;
@@ -315,11 +331,28 @@ export function jumpSpeed(gaps: number): number {
   return [0, 28.5, 36, 42][Math.min(gaps, 3)];
 }
 
-/** Route segment (checkpoint index) of the cell under world position (x, z), or -1. */
-export function segAt(route: Route, x: number, z: number): number {
+/**
+ * Route segment (checkpoint index) of the piece under world position
+ * (x, y, z), or -1. At a crossing the height decides which road you are on.
+ */
+export function segAt(route: Route, x: number, z: number, y = 0): number {
   const i = Math.floor(x / TILE), j = Math.floor(z / TILE);
-  const pl = route.occ.get(cellKey(i, j));
-  return pl === undefined ? -1 : route.plToSeg[pl];
+  const list = route.occ.get(cellKey(i, j));
+  if (!list) return -1;
+  let best = list[0];
+  if (list.length > 1) {
+    let bd = Infinity;
+    for (const pl of list) {
+      const [lo, hi] = levelRange(route.placements[pl]);
+      const roadY = ((lo + hi) / 2) * LEVEL_H;
+      const d = Math.abs(y - 1 - roadY);
+      if (d < bd) {
+        bd = d;
+        best = pl;
+      }
+    }
+  }
+  return route.plToSeg[best];
 }
 
 export { DIRS };

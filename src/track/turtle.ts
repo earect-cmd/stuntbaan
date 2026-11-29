@@ -1,5 +1,5 @@
 import { DIRS, TILE } from '../core/constants';
-import { place } from './layout';
+import { Placement, canStack, place } from './layout';
 import { getPiece } from './pieces';
 import { TrackData, flatTerrain, setTerrainLevel } from './types';
 
@@ -15,7 +15,8 @@ export class TrackTurtle {
   h = 0;
   pieces: TrackData['pieces'] = [];
   private startState: [number, number, number] | null = null;
-  private used = new Set<string>();
+  /** cell -> piece there (a crossing may add a second, raised piece) */
+  private used = new Map<string, Placement>();
 
   constructor(i: number, j: number, dir: number, public size = 30) {
     this.i = i;
@@ -58,10 +59,12 @@ export class TrackTurtle {
     const c = pick[0];
     if (!c) throw new Error(`Cannot place ${id} here`);
     if (def.isStart && !this.startState) this.startState = [this.i, this.j, this.dir];
-    for (const [ci, cj] of place({ id, i: c.i0, j: c.j0, r: c.r, e: c.e }).cells) {
+    const pl = place({ id, i: c.i0, j: c.j0, r: c.r, e: c.e });
+    for (const [ci, cj] of pl.cells) {
       const k = ci + ',' + cj;
-      if (this.used.has(k)) throw new Error(`${id} overlaps at ${k}`);
-      this.used.add(k);
+      const prev = this.used.get(k);
+      if (prev && !canStack(prev, pl)) throw new Error(`${id} overlaps at ${k}`);
+      this.used.set(k, pl);
     }
     this.pieces.push([id, c.i0, c.j0, c.r, c.e]);
     this.i = c.ni;

@@ -52,11 +52,41 @@ export function place(piece: PlacedPiece): Placement {
   return { piece, def, center, matrix, cells, conns };
 }
 
-/** Map from "i,j" to the index of the piece covering that cell. */
-export function occupancy(placements: Placement[]): Map<string, number> {
-  const m = new Map<string, number>();
+/** Lowest and highest road level of a placed piece. */
+export function levelRange(p: Placement): [number, number] {
+  const hs = p.conns.map((c) => c.height);
+  return [Math.min(...hs), Math.max(...hs)];
+}
+
+/**
+ * Can these two pieces share a cell? Only as a crossing: a raised piece on
+ * pillars passing at least one level above a plain road, without sharing an
+ * entry or exit (that would be two roads on top of each other).
+ */
+export function canStack(a: Placement, b: Placement): boolean {
+  if (!a.def.crossable || !b.def.crossable) return false;
+  if (sharesEdge(a, b)) return false;
+  const ra = levelRange(a), rb = levelRange(b);
+  const [up, low, rUp, rLow] = ra[0] >= rb[0] ? [a, b, ra, rb] : [b, a, rb, ra];
+  void low;
+  return up.def.support === 'pillars' && rUp[0] >= rLow[1] + 1;
+}
+
+/** True when two pieces have a connector on the same cell edge. */
+export function sharesEdge(a: Placement, b: Placement): boolean {
+  return a.conns.some((ca) => b.conns.some((cb) => ca.edge.distanceTo(cb.edge) < 0.5));
+}
+
+/** Map from "i,j" to the indices of the pieces covering that cell (two at a crossing). */
+export function occupancy(placements: Placement[]): Map<string, number[]> {
+  const m = new Map<string, number[]>();
   placements.forEach((p, idx) => {
-    for (const [i, j] of p.cells) m.set(i + ',' + j, idx);
+    for (const [i, j] of p.cells) {
+      const k = i + ',' + j;
+      const list = m.get(k);
+      if (list) list.push(idx);
+      else m.set(k, [idx]);
+    }
   });
   return m;
 }

@@ -1,10 +1,11 @@
 import { Matrix4, Vector3 } from 'three';
-import { CHASM_BOTTOM, LEVEL_H, MARGIN, SUB, TILE, WATER_BOTTOM, WATER_Y } from '../core/constants';
+import { CHASM_BOTTOM, LEVEL_H, MARGIN, ROAD_W, SUB, TILE, WATER_BOTTOM, WATER_Y } from '../core/constants';
 import { hashString, makeRng, valueNoise2 } from '../core/rng';
 import { MeshData } from './mesh';
 import { TrackData, terrainLevel } from './types';
 import { Route, Validation, buildRoute, validate } from './route';
-import { cellKey } from './layout';
+import { cellKey, levelRange } from './layout';
+import type { BuildContext } from './pieces';
 
 export interface Terrain {
   /** Vertices per side. */
@@ -114,9 +115,14 @@ export function buildTrack(track: TrackData, _opts: { visuals?: boolean } = {}):
               exact[k] = isNaN(exact[k]) ? y : Math.min(exact[k], y);
               break;
             }
-            case 'pillars':
-              heights[k] = Math.min(heights[k], base - 2.5);
+            case 'pillars': {
+              // ground well below the deck, but a low deck (start of a ramp)
+              // must not dig a hole that fills with water
+              tmp.set(wx, base, wz).applyMatrix4(inv);
+              const deck = base + (P.def.groundY ? P.def.groundY(tmp.x, tmp.z) : 0);
+              heights[k] = Math.min(heights[k], Math.min(deck - 1, Math.max(deck - 2.5, WATER_Y + 0.25)));
               break;
+            }
             case 'dig-water':
               if (interior) heights[k] = Math.min(heights[k], WATER_BOTTOM);
               else heights[k] = Math.min(heights[k], WATER_Y + 0.6);
@@ -136,10 +142,29 @@ export function buildTrack(track: TrackData, _opts: { visuals?: boolean } = {}):
   // ---------------------------------------------------------- road geometry
   const road = new MeshData();
   const solid = new MeshData();
+  const occAll = validation.occ;
   for (const P of validation.placements) {
     const vis = new MeshData();
     const sol = new MeshData();
-    P.def.build(vis, sol);
+    // roads passing underneath this piece (crossings): keep pillars off them
+    const under: Vector3[] = [];
+    const myLow = levelRange(P)[0];
+    const others = new Set<number>();
+    for (const [ci, cj] of P.cells) for (const q of occAll.get(cellKey(ci, cj)) ?? []) others.add(q);
+    for (const q of others) {
+      const Q = validation.placements[q];
+      if (Q === P || levelRange(Q)[1] >= myLow) continue;
+      for (let k = 0; k <= 60; k++) under.push(Q.def.aiPath(k / 60).p.clone().applyMatrix4(Q.matrix));
+    }
+    const ctx: BuildContext | undefined = under.length
+      ? {
+          pillarClear(x, z) {
+            const w = tmp.set(x, 0, z).applyMatrix4(P.matrix);
+            return under.every((u) => Math.hypot(u.x - w.x, u.z - w.z) > ROAD_W / 2 + 1.6);
+          },
+        }
+      : undefined;
+    P.def.build(vis, sol, ctx);
     vis.transform(P.matrix);
     sol.transform(P.matrix);
     road.append(vis);
