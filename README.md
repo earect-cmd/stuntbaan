@@ -2,6 +2,8 @@
 
 Een 3D-racespel in de browser, geïnspireerd door de stuntcircuits van begin jaren '90: korte circuits met loopings, schansen over water en kloven, kurkentrekkers en hoogteverschillen, met echte fysica, een AI-tegenstander, een ghost van je beste rit en een circuit-editor. Alles is eigen werk en wordt in code opgebouwd (geen afbeeldingen, geluidsbestanden of 3D-modellen). Het spel werkt volledig offline als geïnstalleerde app (PWA) op Android en in Chrome/Edge op de laptop.
 
+**Speel online:** https://earect-cmd.github.io/stuntbaan/
+
 De interface van het spel is in het Engels; deze handleiding is in het Nederlands.
 
 ---
@@ -50,7 +52,7 @@ gh repo create stuntbaan --public --source . --push
 gh api -X POST repos/{owner}/stuntbaan/pages -f build_type=workflow
 ```
 
-Het spel staat daarna op `https://<jouw-gebruikersnaam>.github.io/stuntbaan/` (de eerste publicatie duurt een paar minuten; volg ze onder het tabblad *Actions* op GitHub).
+Het spel staat daarna op **https://earect-cmd.github.io/stuntbaan/** (de eerste publicatie duurt een paar minuten; volg ze onder het tabblad *Actions* op GitHub).
 
 **Een nieuwe versie publiceren:**
 
@@ -66,7 +68,7 @@ Geïnstalleerde telefoons halen de nieuwe versie automatisch op de volgende keer
 
 ## 4. Installeren op je Android-telefoon
 
-1. Open op je telefoon **Chrome** en ga naar `https://<jouw-gebruikersnaam>.github.io/stuntbaan/`.
+1. Open op je telefoon **Chrome** en ga naar **https://earect-cmd.github.io/stuntbaan/**.
 2. Wacht tot het hoofdmenu verschijnt (de eerste keer wordt alles gedownload, ca. 2 MB).
 3. Tik rechtsboven op **⋮** en kies **Toevoegen aan startscherm** of **App installeren**. Bevestig met **Installeren**.
 4. Het icoon *Stuntbaan* staat nu op je startscherm. Open het: het spel start schermvullend en liggend.
