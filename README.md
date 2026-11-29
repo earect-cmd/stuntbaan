@@ -79,14 +79,21 @@ Tip: kies bij trage telefoons *Settings → Graphics → Fast (low)* (geen schad
 
 ## 5. Een auto toevoegen
 
-Alle eigenschappen van een auto staan in **`src/game/cars.ts`**. Kopieer het blok van `swift`, geef het een nieuwe `id` en `name` en pas de getallen aan:
+Er zijn vijf auto's: **Swift GT** (allrounder), **Bolt V12** (supercar), **Kestrel** (lichte wigvorm), **Brute 4x4** (pick-up) en **Sprint Hatch** (klein en wendbaar). Je kiest je auto op het scherm vóór de race; de balkjes (snelheid, acceleratie, grip, stevigheid) worden uit de natuurkundige getallen berekend.
+
+Alle eigenschappen van een auto staan in **`src/game/cars.ts`**. Kopieer een blok, geef het een nieuwe `id` en `name` en pas de getallen aan:
 
 - `power` (watt) en `maxDriveForce` (newton): hoe snel hij optrekt; `drag`: hoe hoog de topsnelheid ligt (meer = trager).
 - `mass`, `grip`, `gripOffroad`, `steerMax`, `brakeForce`, `rearDrive` (0 = voorwielaandrijving, 1 = achterwiel).
 - Ophanging: `suspRest`, `suspStiffness`, `suspDamping`, `suspTravel`.
-- Uiterlijk: `size`, `wheelBase`, `track`, `wheelRadius`, `color`, `accent`. Het 3D-model wordt automatisch uit deze maten gebouwd (`src/render/carMesh.ts`).
+- Uiterlijk: `style` (`gt`, `super`, `wedge`, `pickup` of `hatch`), `size`, `wheelBase`, `track`, `wheelRadius`, `color`, `accent`. Het 3D-model wordt uit deze maten gebouwd (`src/render/carMesh.ts`).
+- `blurb`: de zin die in het keuzescherm verschijnt.
 
-De speler rijdt momenteel met `CARS[0]`; een autokeuze in het menu is een kleine uitbreiding (`getCar(id)` bestaat al).
+De nieuwe auto staat daarna vanzelf in het keuzescherm. `npm test` laat elke auto elk circuit uitrijden.
+
+### Een tegenstander toevoegen
+
+De AI-tegenstanders staan in **`src/game/drivers.ts`**: Careful Clara (Brute 4x4), Steady Sam (Swift GT), Risky Rex (Kestrel) en Wild Wanda (Bolt V12). Elk heeft een auto en een rijstijl: `speed` (tempo), `gripUse` (hoe dicht bij de grens in bochten), `brakeA` (hoe laat remmen), `cut` (bochten afsnijden) en `wobble` (kleine stuurfoutjes).
 
 ## 6. Een tegel (baanstuk) toevoegen
 
@@ -114,18 +121,20 @@ Voeg het object toe aan de lijst onderaan (`PIECES`) en aan `PALETTE_ORDER`. De 
 - **De auto** is een "raycast-voertuig": één blok voor de carrosserie en vier "voelstralen" als wielen. Elke wiel-straal meet hoe ver de weg is en duwt met een veer terug; de banden geven grip binnen de grenzen van de wrijving. Omdat de stralen met de auto meedraaien, kun je ondersteboven door een looping, zolang je snel genoeg bent. (Ik heb dit zelf geschreven in plaats van Rapiers ingebouwde voertuig, om grip, crashes en de AI-tests exact in de hand te hebben.)
 - **Crashes**: harde klappen tegen de carrosserie (ook tegen bomen en rotsen, die echt hard zijn), op je dak landen, in het water of de kloof vallen of achteruit uit een looping rollen. Na 1,6 seconde sta je terug op het laatst gepasseerde veilige stuk baan, met genoeg aanloop voor de volgende stunt. De klok loopt intussen door (dat is het tijdverlies).
 - **Checkpoints**: elk baanstuk is een checkpoint dat je in volgorde moet passeren. Afsnijden telt dus niet; het spel zegt "Missed a checkpoint" of "Wrong way".
-- **AI**: leidt uit de tegels een rijlijn en een snelheidsplan af (bochtsnelheid, remafstand, minimumsnelheid voor loopings, exacte afzetsnelheid voor schansen) en stuurt met dezelfde fysica als jij. Drie niveaus: Easy, Medium, Hard.
+- **AI**: leidt uit de tegels een rijlijn en een snelheidsplan af (bochtsnelheid, remafstand, minimumsnelheid voor loopings, exacte afzetsnelheid voor schansen) en stuurt met dezelfde fysica als jij. Vier tegenstanders met elk een eigen stijl, van voorzichtig tot wild (zie hierboven).
 - **Rijhulp**: in loopings en kurkentrekkers helpt het stuur je in het spoor te blijven; op de aanloop geeft het alleen een duwtje zolang je zelf niet stuurt. Het spel verplaatst de auto nooit en raakt gas en rem niet aan: te traag en je valt eraf. Uitzetten kan via *Settings → Loop assist*.
 - **Ghost**: je rit wordt 20 keer per seconde opgenomen. Na de race kies je of je hem bewaart; hij rijdt dan doorzichtig mee, zonder botsingen.
 - **Opslag**: circuits, beste tijden en ghosts in IndexedDB, instellingen in localStorage. Alles blijft op het toestel; geen server, geen account.
 - **Offline**: een service worker (vite-plugin-pwa) bewaart alle bestanden na het eerste bezoek.
 
 - **Kruisingen**: een verhoogde weg (*Raised road* of *Ramp on pillars*) mag in de editor over een gewone weg heen, zolang hij minstens één niveau hoger ligt. Leg de verhoogde weg dwars over de weg eronder (of een weg onder een verhoogde weg); de editor laat dan beide staan. De pijlers schuiven vanzelf opzij, en de checkpoints weten op welke van de twee wegen je rijdt. Het circuit *Figure Eight* is een voorbeeld.
+- **Chicane**: een baanstuk met twee betonblokken om en om, waar je omheen moet slalommen. Rechtdoor past niet; een blok raken is een crash.
+- **Minikaart**: rechtsonder een plattegrondje met jou, de tegenstander en de ghost (op een gsm rechts in het midden, boven de knoppen).
 - **Remmen in bochten**: de banden verdelen hun grip zoals ABS. Je kunt dus remmen en tegelijk sturen; gasgeven in een bocht blijft beperkt zodat je niet spint.
 
 ### Keuzes die afwijken van het originele idee
 
-- De **kurkentrekker** is een echte helix die je één baan opzij zet (er is een linkse en een rechtse versie). Een weg die alleen om zijn as draait, kan een auto natuurkundig niet ondersteboven vasthouden; een helix wel.
+- De **kurkentrekker** draait de weg 360° en zet je één baan opzij (er is een linkse en een rechtse versie). De weg buigt altijd recht "omhoog" ten opzichte van het wegdek, zodat de auto rechtdoor kan rijden en de weg hem rond draagt; een weg die alleen om zijn as draait, kan een auto natuurkundig niet vasthouden. Draaiing en bocht bouwen over 14 m geleidelijk op en af, zoals bij een achtbaan, zodat de auto er niet uit gelanceerd wordt.
 - De **looping** heeft een strakkere bovenkant dan onderkant (zoals echte achtbanen), zodat de auto niet met zijn neus de weg in slaat. Je verlaat hem een paar meter naast de ingang.
 - De **ruime bocht** beslaat 2×2 vakjes; de **schans** bestaat uit drie tegels (oprit, water/kloof, landing = omgedraaide oprit), zodat je ook langere sprongen kunt bouwen.
 

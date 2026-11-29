@@ -43,6 +43,8 @@ export interface PieceAI {
   kicker?: boolean;
   /** No road here: the car flies over. */
   gap?: boolean;
+  /** Narrow line to follow exactly (e.g. a slalom): the AI steers precisely here. */
+  tight?: boolean;
   /** Lateral offset target for lanes (handled in the path itself). */
 }
 
@@ -189,6 +191,48 @@ const straight: PieceDef = {
   hint: 'Straight road',
   build(vis, solid) {
     standardRoad(vis, solid, straightPath(), 6);
+  },
+};
+
+// ---------------------------------------------------------------- chicane
+// Two concrete blocks, one on each side, that you have to slalom round. They
+// are solid: hitting one at speed is a crash.
+const CHI_A = 1.8; // sideways swing of the driving line
+const CHI_BLOCK = { len: 2.4, h: 1.2, gap: 0.6 }; // a car (1.9 m wide) cannot pass straight through
+/** Block centre (local): the first block sits on the left, the second on the right. */
+export const CHICANE_BLOCKS = [
+  { x: -(HW + CHI_BLOCK.gap) / 2, z: H / 2, w: HW - CHI_BLOCK.gap },
+  { x: (HW + CHI_BLOCK.gap) / 2, z: -H / 2, w: HW - CHI_BLOCK.gap },
+];
+const chicanePath: PathFn = (u) => ({ p: v3(CHI_A * Math.sin(u * Math.PI * 2), 0, H - u * TILE), up: v3(0, 1, 0) });
+const chicane: PieceDef = {
+  ...straight,
+  id: 'chicane',
+  crossable: false,
+  name: 'Chicane',
+  group: 'road',
+  aiPath: chicanePath,
+  ai: { tight: true },
+  safe: false,
+  hint: 'Two concrete blocks to slalom round. Hit one and you crash!',
+  build(vis, solid) {
+    standardRoad(vis, solid, straightPath(), 6, { dashes: false });
+    for (const b of CHICANE_BLOCKS) {
+      const m = new Matrix4().makeTranslation(b.x, CHI_BLOCK.h / 2, b.z);
+      vis.addBox(m, b.w, CHI_BLOCK.h, CHI_BLOCK.len, COL.concrete);
+      solid.addBox(m, b.w, CHI_BLOCK.h, CHI_BLOCK.len, COL.concrete);
+      // red and white warning stripes on both faces
+      const n = 5;
+      for (let k = 0; k < n; k++) {
+        if (k % 2) continue;
+        const x = b.x - b.w / 2 + (b.w / n) * (k + 0.5);
+        for (const zf of [-1, 1]) {
+          const ms = new Matrix4().makeTranslation(x, CHI_BLOCK.h * 0.6, b.z + zf * (CHI_BLOCK.len / 2 + 0.01));
+          vis.addBox(ms, b.w / n, CHI_BLOCK.h * 0.5, 0.02, COL.curbA);
+        }
+      }
+      vis.addBox(new Matrix4().makeTranslation(b.x, CHI_BLOCK.h + 0.01, b.z), b.w, 0.02, CHI_BLOCK.len, COL.concreteDark);
+    }
   },
 };
 
@@ -515,27 +559,85 @@ const loop: PieceDef = {
 };
 
 // ---------------------------------------------------------------- corkscrew
-// A true helix (constant pitch) that rolls the car a full 360 degrees while
-// shifting it one lane (tile) sideways. On a constant helix the car can drive
-// straight ahead - the road itself carries it round. Footprint 2x2.
+// The road rolls a full 360 degrees while moving the car one lane (tile)
+// sideways. Its centre line always bends straight "up" relative to the road
+// (like a helix), so the car can drive straight ahead and the road carries it
+// round. Unlike a plain helix, the bend and the roll build up gradually over
+// the first 14 m and ease out over the last 14 m: no sudden kick on entry and
+// no hop on exit. Footprint 2x2.
 const CORK_HW = 3.75;
-const CORK_A = Math.PI / 4; // angle between travel and helix axis
-const CORK_PITCH = TILE / Math.sin(CORK_A); // axis advance per turn
-const CORK_C = CORK_PITCH / (2 * Math.PI);
-const CORK_R = (CORK_PITCH * Math.tan(CORK_A)) / (2 * Math.PI);
-const CORK_HELIX_LEN = 2 * Math.PI * Math.hypot(CORK_R, CORK_C);
+const CORK_L = 78; // length of the rolling part (m)
+const CORK_LR = 14; // easing length at each end (m)
+const CORK_T0 = 0.08046; // full roll rate (torsion, 1/m)
+const CORK_DS = 0.05;
+const smoother = (t: number) => t * t * t * (t * (t * 6 - 15) + 10);
+
+interface CorkTable {
+  p: Vector3[];
+  n: Vector3[];
+  /** forward (z) distance the rolling part covers */
+  run: number;
+}
+
+/** First half of the curve (to the top), integrated with Frenet-Serret. */
+function corkHalf(k0: number, t0: number) {
+  const p = v3(0, 0, 0), T = v3(0, 0, -1), N = v3(0, 1, 0);
+  const ps = [p.clone()], ns = [N.clone()];
+  const steps = Math.round(CORK_L / 2 / CORK_DS);
+  for (let k = 0; k < steps; k++) {
+    const r = smoother(Math.min(1, (k * CORK_DS) / CORK_LR));
+    const B = T.clone().cross(N);
+    p.addScaledVector(T, CORK_DS);
+    const T2 = T.clone().addScaledVector(N, k0 * r * CORK_DS);
+    const N2 = N.clone().addScaledVector(T, -k0 * r * CORK_DS).addScaledVector(B, t0 * r * CORK_DS);
+    T.copy(T2).normalize();
+    N.copy(N2).addScaledVector(T, -N2.dot(T)).normalize();
+    ps.push(p.clone());
+    ns.push(N.clone());
+  }
+  return { ps, ns };
+}
+
+const corkTables = new Map<number, CorkTable>();
+function corkTable(mirror: number): CorkTable {
+  const cached = corkTables.get(mirror);
+  if (cached) return cached;
+  // roll direction: the car must end up on the `mirror` side
+  const t0 = corkHalf(0.0564, CORK_T0).ps[Math.round(CORK_L / 2 / CORK_DS)].x * mirror > 0 ? CORK_T0 : -CORK_T0;
+  // bend strength: chosen so the top is exactly half a tile to the side
+  let lo = 0.05, hi = 0.064;
+  for (let it = 0; it < 32; it++) {
+    const mid = (lo + hi) / 2;
+    const r = corkHalf(mid, t0).ps;
+    if (Math.abs(r[r.length - 1].x) < H) lo = mid;
+    else hi = mid;
+  }
+  const { ps, ns } = corkHalf((lo + hi) / 2, t0);
+  const top = ps[ps.length - 1];
+  // second half: the first half turned 180 degrees about the vertical through the top
+  const p = [...ps], n = [...ns];
+  for (let k = ps.length - 2; k >= 0; k--) {
+    p.push(v3(2 * top.x - ps[k].x, ps[k].y, 2 * top.z - ps[k].z));
+    n.push(v3(-ns[k].x, ns[k].y, -ns[k].z));
+  }
+  const run = -2 * top.z;
+  const shift = v3(-mirror * H, 0, run / 2);
+  for (const q of p) q.add(shift);
+  const t = { p, n, run };
+  corkTables.set(mirror, t);
+  return t;
+}
 
 function corkHelix(mirror: number): PathFn {
-  const ax = v3(mirror * Math.sin(CORK_A), 0, -Math.cos(CORK_A));
-  const e1 = v3(0, -1, 0);
-  const e2 = v3(-mirror * Math.sin(CORK_A), 0, -Math.cos(CORK_A));
-  const c0 = v3(-mirror * H, CORK_R, H);
+  const tb = corkTable(mirror);
+  const last = tb.p.length - 1;
   return (v) => {
-    const th = v * Math.PI * 2;
-    const off = e1.clone().multiplyScalar(Math.cos(th)).addScaledVector(e2, Math.sin(th));
+    const f = Math.max(0, Math.min(1, v)) * last;
+    const k = Math.min(last - 1, Math.floor(f));
+    const a = f - k;
     return {
-      p: c0.clone().addScaledVector(ax, CORK_C * th).addScaledVector(off, CORK_R),
-      up: off.clone().negate(),
+      p: tb.p[k].clone().lerp(tb.p[k + 1], a),
+      up: tb.n[k].clone().lerp(tb.n[k + 1], a).normalize(),
       rigid: true,
     };
   };
@@ -543,18 +645,21 @@ function corkHelix(mirror: number): PathFn {
 
 function corkAIPath(mirror: number): PathFn {
   const helix = corkHelix(mirror);
-  const total = H * 2 + CORK_HELIX_LEN;
+  const tb = corkTable(mirror);
+  const d0 = TILE - tb.run / 2; // short straight before and after
+  const total = d0 * 2 + CORK_L;
   return (u) => {
     const d = u * total;
-    if (d <= H) return { p: v3(-mirror * H, 0, TILE - d), up: v3(0, 1, 0) };
-    if (d >= total - H) return { p: v3(mirror * H, 0, -H - (d - (total - H))), up: v3(0, 1, 0) };
-    return helix((d - H) / CORK_HELIX_LEN);
+    if (d <= d0) return { p: v3(-mirror * H, 0, TILE - d), up: v3(0, 1, 0) };
+    if (d >= total - d0) return { p: v3(mirror * H, 0, -tb.run / 2 - (d - (total - d0))), up: v3(0, 1, 0) };
+    return helix((d - d0) / CORK_L);
   };
 }
 
 function makeCork(id: string, name: string, mirror: number): PieceDef {
   const helix = corkHelix(mirror);
   const ai = corkAIPath(mirror);
+  const tb = corkTable(mirror);
   return {
     id,
     name,
@@ -575,60 +680,63 @@ function makeCork(id: string, name: string, mirror: number): PieceDef {
     hint: 'The road rolls a full 360 degrees and moves you one lane over. Keep your speed up (85+ km/h)!',
     build(vis, solid) {
       const x0 = -mirror * H, x1 = mirror * H;
-      const inPath = flatPath((u) => v3(x0, 0, lerp(TILE, H, u)));
-      const outPath = flatPath((u) => v3(x1, 0, lerp(-H, -TILE, u)));
-      for (const [p, fwd] of [
-        [inPath, true],
-        [outPath, false],
-      ] as const) {
-        const t = (u: number) => smooth(Math.min(1, Math.max(0, fwd ? (u - 0.5) / 0.5 : 1 - u / 0.5)));
-        sweepRoad(vis, solid, p, {
-          samples: 6,
-          left: (u) => lerp(-HW, -CORK_HW, t(u)),
-          right: (u) => lerp(HW, CORK_HW, t(u)),
-          thickness: DECK_T,
-          topColor: asphaltTop,
-          sideColor: COL.concrete,
-        });
-        edgeLines(vis, p, 2);
+      const zr = tb.run / 2;
+      for (const p of [flatPath((u) => v3(x0, 0, lerp(TILE, zr, u))), flatPath((u) => v3(x1, 0, lerp(-zr, -TILE, u)))]) {
+        sweepRoad(vis, solid, p, { samples: 2, left: () => -HW, right: () => HW, thickness: DECK_T, topColor: asphaltTop, sideColor: COL.concrete });
+        edgeLines(vis, p, 1);
       }
-      const n = 140;
+      // the road narrows to the stunt width while it is still almost flat
+      const n = 180;
+      const wAt = (u: number) => lerp(HW, CORK_HW, smooth(Math.min(1, (Math.min(u, 1 - u) * CORK_L) / (CORK_LR * 0.6))));
       sweepRoad(vis, solid, helix, {
         samples: n,
-        left: () => -CORK_HW,
-        right: () => CORK_HW,
+        left: (u) => -wAt(u),
+        right: (u) => wAt(u),
         thickness: 0.5,
         topColor: () => COL.asphaltDark,
         sideColor: COL.railStunt,
-        rails: { height: 0.8, width: 0.3, color: COL.railStunt, left: true, right: true, from: 0.03, to: 0.97 },
+        rails: { height: 0.8, width: 0.3, color: COL.railStunt, left: true, right: true, from: 0.08, to: 0.92 },
       });
-      sweepStrip(vis, helix, n, () => -CORK_HW + 0.3, () => -CORK_HW + 0.6, () => COL.line);
-      sweepStrip(vis, helix, n, () => CORK_HW - 0.6, () => CORK_HW - 0.3, () => COL.line);
-      // Support gantry (visual only), like the loop's: portal frames standing
-      // outside the helix cylinder, so no post or beam crosses the road.
-      const ax = v3(mirror * Math.sin(CORK_A), 0, -Math.cos(CORK_A));
-      const side = v3(-ax.z, 0, ax.x); // horizontal, perpendicular to the axis
-      const yaw = Math.atan2(side.x, side.z);
-      const off = CORK_R + 1.4; // posts stand clear of the deck and rails
-      const beamY = 2 * CORK_R + 1.3; // above the highest deck (2R + 0.5)
-      const tops: Vector3[] = [];
-      for (const th of [Math.PI - 0.95, Math.PI + 0.95]) {
-        const a = v3(-mirror * H, 0, H).addScaledVector(ax, CORK_C * th); // axis point at ground level
-        tops.push(a.clone().setY(beamY));
-        for (const sgn of [-1, 1]) {
-          const p = a.clone().addScaledVector(side, sgn * off);
-          vis.addBox(new Matrix4().makeTranslation(p.x, beamY / 2, p.z), 0.6, beamY, 0.6, COL.pillar);
-        }
-        const beam = new Matrix4().makeRotationY(yaw).setPosition(a.x, beamY, a.z);
-        vis.addBox(beam, 0.6, 0.6, off * 2 + 0.6, COL.pillar);
+      sweepStrip(vis, helix, n, (u) => -wAt(u) + 0.3, (u) => -wAt(u) + 0.6, () => COL.line);
+      sweepStrip(vis, helix, n, (u) => wAt(u) - 0.6, (u) => wAt(u) - 0.3, () => COL.line);
+
+      // Support gantry (visual only): portal frames whose posts are moved out
+      // until they are clear of every part of the road below the beam.
+      const band: Vector3[] = [];
+      let maxY = 0;
+      for (let k = 0; k < tb.p.length - 1; k += 4) {
+        const T = tb.p[k + 1].clone().sub(tb.p[k]).normalize();
+        const B = T.clone().cross(tb.n[k]).normalize();
+        maxY = Math.max(maxY, tb.p[k].y);
+        for (const o of [-CORK_HW - 0.6, 0, CORK_HW + 0.6]) band.push(tb.p[k].clone().addScaledVector(B, o));
       }
-      // longitudinal beams along both sides, joining the frames
-      const mid = tops[0].clone().add(tops[1]).multiplyScalar(0.5);
-      const len = tops[0].distanceTo(tops[1]) + 0.6;
-      for (const sgn of [-1, 1]) {
-        const p = mid.clone().addScaledVector(side, sgn * off);
-        const m = new Matrix4().makeRotationY(Math.atan2(ax.x, ax.z)).setPosition(p.x, beamY, p.z);
-        vis.addBox(m, 0.6, 0.6, len, COL.pillar);
+      const beamY = maxY + 1.4;
+      const travel = v3(x1 - x0, 0, -tb.run).normalize();
+      const side = v3(-travel.z, 0, travel.x);
+      const yaw = Math.atan2(side.x, side.z);
+      const clear = (c: Vector3) => band.every((b) => b.y > beamY || Math.hypot(b.x - c.x, b.z - c.z) > 1.0);
+      const frames: { a: Vector3; b: Vector3 }[] = [];
+      for (const sOff of [-9, 9]) {
+        const q = helix(0.5 + sOff / CORK_L).p.clone().setY(0);
+        const ends: Vector3[] = [];
+        for (const sgn of [-1, 1]) {
+          let d = 4;
+          while (d < 20 && !clear(q.clone().addScaledVector(side, sgn * d))) d += 0.5;
+          ends.push(q.clone().addScaledVector(side, sgn * (d + 0.4)));
+        }
+        if (ends.some((e) => Math.abs(e.x) > TILE - 0.5 || Math.abs(e.z) > TILE - 0.5)) continue;
+        for (const e of ends) vis.addBox(new Matrix4().makeTranslation(e.x, beamY / 2, e.z), 0.6, beamY, 0.6, COL.pillar);
+        const mid = ends[0].clone().add(ends[1]).multiplyScalar(0.5);
+        vis.addBox(new Matrix4().makeRotationY(yaw).setPosition(mid.x, beamY, mid.z), 0.6, 0.6, ends[0].distanceTo(ends[1]) + 0.6, COL.pillar);
+        frames.push({ a: ends[0], b: ends[1] });
+      }
+      if (frames.length === 2) {
+        for (const key of ['a', 'b'] as const) {
+          const p0 = frames[0][key], p1 = frames[1][key];
+          const mid = p0.clone().add(p1).multiplyScalar(0.5);
+          const m = new Matrix4().makeRotationY(Math.atan2(p1.x - p0.x, p1.z - p0.z)).setPosition(mid.x, beamY, mid.z);
+          vis.addBox(m, 0.6, 0.6, p0.distanceTo(p1) + 0.6, COL.pillar);
+        }
       }
     },
   };
@@ -709,10 +817,10 @@ const gapc: PieceDef = {
 
 // ---------------------------------------------------------------- registry
 export const PIECES: Record<string, PieceDef> = Object.fromEntries(
-  [start, straight, curve, curve2, slope, ramp, elevated, bridge, loop, cork, corkl, kicker, gapw, gapc].map((p) => [p.id, p]),
+  [start, straight, curve, curve2, chicane, slope, ramp, elevated, bridge, loop, cork, corkl, kicker, gapw, gapc].map((p) => [p.id, p]),
 );
 
-export const PALETTE_ORDER = ['start', 'straight', 'curve', 'curve2', 'slope', 'ramp', 'elevated', 'bridge', 'loop', 'cork', 'corkl', 'kicker', 'gapw', 'gapc'];
+export const PALETTE_ORDER = ['start', 'straight', 'curve', 'curve2', 'chicane', 'slope', 'ramp', 'elevated', 'bridge', 'loop', 'cork', 'corkl', 'kicker', 'gapw', 'gapc'];
 
 export function getPiece(id: string): PieceDef {
   const p = PIECES[id];

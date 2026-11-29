@@ -214,9 +214,20 @@ const state = (page) =>
       // let the AI drive the player's car (stands in for a human)
       const { AIDriver } = await import('/src/game/ai.ts');
       const s = window.__app.session;
-      const ai = new AIDriver(s.race.route, 2, s.race.player.vehicle.cfg.grip);
-      ai.resetTo(s.race.player.sampleIdx);
-      window.__app.input.read = (dt) => ai.drive(s.race.player.vehicle, dt);
+      const pl = s.race.player;
+      const ai = new AIDriver(s.race.route, 'sam', pl.vehicle.cfg.grip);
+      ai.resetTo(pl.sampleIdx);
+      let wasCrashed = false;
+      window.__app.input.read = (dt) => {
+        // like a player: press R when lost, pick the line up again after a reset
+        if (pl.crashed) wasCrashed = true;
+        else if (wasCrashed) {
+          wasCrashed = false;
+          ai.resetTo(pl.sampleIdx);
+        }
+        if (ai.wantsReset && !pl.crashed) s.race.requestReset(pl);
+        return ai.drive(pl.vehicle, dt);
+      };
     }, ghost);
   await start(false);
   await page.waitForFunction(() => document.body.innerText.includes('Finished!'), { timeout: 600000, polling: 500 });

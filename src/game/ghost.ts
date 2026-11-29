@@ -6,6 +6,8 @@ export const GHOST_HZ = 20;
 export interface GhostData {
   trackId: string;
   time: number;
+  /** car driven in this run (older ghosts: the default car) */
+  car?: string;
   /** Flattened [x, y, z, qx, qy, qz, qw] per sample. */
   frames: Float32Array;
 }
@@ -21,8 +23,8 @@ export class GhostRecorder {
     }
   }
 
-  finish(trackId: string, time: number): GhostData {
-    return { trackId, time, frames: new Float32Array(this.buf) };
+  finish(trackId: string, time: number, car?: string): GhostData {
+    return { trackId, time, car, frames: new Float32Array(this.buf) };
   }
 }
 

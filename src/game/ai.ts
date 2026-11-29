@@ -2,9 +2,8 @@ import { Matrix4, Quaternion, Vector3 } from 'three';
 import { GRAVITY } from '../core/constants';
 import type { Route } from '../track/route';
 import type { Controls, Vehicle } from '../physics/vehicle';
-
-export type Difficulty = 0 | 1 | 2;
-export const DIFFICULTY_NAMES = ['Easy', 'Medium', 'Hard'];
+import { makeRng } from '../core/rng';
+import { DriverProfile, getDriver } from './drivers';
 
 /**
  * Speed plan along the route: the fastest speed the car can take at every
@@ -12,7 +11,7 @@ export const DIFFICULTY_NAMES = ['Easy', 'Medium', 'Hard'];
  * exact take-off speed for jumps. Derived from the tiles, so it works on any
  * circuit, including ones made in the editor.
  */
-export function speedProfile(route: Route, grip: number, factor: number): { max: Float32Array; min: Float32Array } {
+export function speedProfile(route: Route, grip: number, factor: number, brakeA = 8.5): { max: Float32Array; min: Float32Array } {
   const S = route.samples;
   const n = S.length;
   const max = new Float32Array(n);
@@ -40,7 +39,6 @@ export function speedProfile(route: Route, grip: number, factor: number): { max:
     for (let i = n - 1; i >= 0; i--) {
       const j = (i + 1) % n;
       const d = S[i].p.distanceTo(S[j].p);
-      const brakeA = 8.5;
       max[i] = Math.min(max[i], Math.sqrt(max[j] * max[j] + 2 * brakeA * d));
     }
   }
@@ -64,17 +62,65 @@ export function trackSample(route: Route, pos: Vector3, last: number, back = 12,
   return best;
 }
 
+/**
+ * Sideways offset of the driving line (m, + = right) for drivers that cut
+ * corners: towards the inside of each bend, smoothed, and zero on stunts.
+ */
+export function cornerLine(route: Route, cut: number): Float32Array {
+  const S = route.samples;
+  const n = S.length;
+  const raw = new Float32Array(n);
+  const off = new Float32Array(n);
+  if (cut <= 0) return off;
+  const k = 4;
+  const masked = (i: number) => {
+    const s = S[i];
+    return s.rigid || s.assist || s.jump || s.air || s.tight || s.minSpeed > 0;
+  };
+  for (let i = 0; i < n; i++) {
+    const a = S[(i - k + n) % n], b = S[i], c = S[(i + k) % n];
+    const t1 = b.p.clone().sub(a.p), t2 = c.p.clone().sub(b.p);
+    const ds = (t1.length() + t2.length()) / 2;
+    const dT = t2.normalize().sub(t1.normalize()).divideScalar(Math.max(0.1, ds));
+    const right = b.t.clone().cross(b.up).normalize();
+    const sk = dT.dot(right);
+    raw[i] = Math.sign(sk) * cut * 3.2 * Math.min(1, Math.abs(sk) * 16);
+  }
+  // smooth, then fade out near stunts
+  const W = 12;
+  for (let i = 0; i < n; i++) {
+    let sum = 0;
+    for (let o = -W; o <= W; o++) sum += raw[(i + o + n) % n];
+    off[i] = sum / (2 * W + 1);
+  }
+  const dist = new Float32Array(n).fill(1e9);
+  for (let pass = 0; pass < 2; pass++)
+    for (let q = 0; q < n * 2; q++) {
+      const i = pass === 0 ? q % n : (n * 2 - 1 - q) % n;
+      const prev = pass === 0 ? (i - 1 + n) % n : (i + 1) % n;
+      dist[i] = masked(i) ? 0 : Math.min(dist[i], dist[prev] + 1);
+    }
+  for (let i = 0; i < n; i++) off[i] *= Math.min(1, dist[i] / 15);
+  return off;
+}
+
 export class AIDriver {
   idx = 0;
-  private profile: { max: Float32Array; min: Float32Array };
+  profile: DriverProfile;
+  private plan: { max: Float32Array; min: Float32Array };
+  private line: Float32Array;
+  private rng: () => number;
+  private noise = 0;
   private stuckTime = 0;
   private lostTime = 0;
   wantsReset = false;
 
-  constructor(private route: Route, public difficulty: Difficulty, grip: number) {
-    const factor = [0.8, 0.9, 0.98][difficulty];
-    const gripUse = grip * [0.66, 0.74, 0.8][difficulty];
-    this.profile = speedProfile(route, gripUse, factor);
+  constructor(private route: Route, driver: DriverProfile | string | number, grip: number, seed = 1) {
+    this.profile = typeof driver === 'object' ? driver : getDriver(driver);
+    const p = this.profile;
+    this.plan = speedProfile(route, grip * p.gripUse, p.speed, p.brakeA);
+    this.line = cornerLine(route, p.cut);
+    this.rng = makeRng(seed);
   }
 
   resetTo(idx: number) {
@@ -95,6 +141,7 @@ export class AIDriver {
 
     // ---- steering: pure pursuit on a point ahead on the line
     const rigid = S[this.idx].rigid;
+    const tight = S[this.idx].tight || S[(this.idx + 6) % n].tight;
     const look = rigid ? 7 : Math.max(9, Math.min(26, 5 + absV * 0.55));
     let j = this.idx, d = 0;
     while (d < look) {
@@ -102,7 +149,7 @@ export class AIDriver {
       d += S[j].p.distanceTo(S[nj].p);
       j = nj;
     }
-    const target = S[j].p;
+    const target = S[j].p.clone().addScaledVector(S[j].t.clone().cross(S[j].up).normalize(), this.line[j]);
     const inv = q.clone().invert();
     const local = target.clone().sub(pos).applyQuaternion(inv);
     const dist2 = Math.max(1, local.x * local.x + local.z * local.z);
@@ -111,22 +158,28 @@ export class AIDriver {
     // plus a correction for the sideways distance to the line
     const here = S[this.idx];
     const rightV = here.t.clone().cross(here.up).normalize();
-    const lat = pos.clone().sub(here.p).dot(rightV);
+    const lat = pos.clone().sub(here.p).dot(rightV) - this.line[this.idx];
     let steer: number;
-    if (!rigid) {
+    if (!rigid && !tight) {
       const corr = -Math.atan((0.6 * lat) / (absV + 4));
       steer = Math.max(-1, Math.min(1, (angle + corr) / steerMax));
     } else {
-      // loops / corkscrews: feed-forward from the road's sideways curvature
-      // (Stanley controller on heading and lateral error)
+      // loops / corkscrews / chicanes: feed-forward from the road's sideways
+      // curvature (Stanley controller on heading and lateral error)
       steer = laneAssist(this.route, this.idx, car);
+    }
+    // small human-like mistakes: a wandering hand on the wheel
+    const wob = this.profile.wobble;
+    if (wob > 0) {
+      this.noise += (-this.noise * 1.5 + (this.rng() * 2 - 1) * 9) * dt;
+      if (!rigid) steer = Math.max(-1, Math.min(1, steer + this.noise * wob * 0.09));
     }
     if (car.wheelsOnGround === 0) steer = 0;
 
     // ---- speed: look a little ahead so braking starts in time
     const aheadIdx = (this.idx + Math.round(Math.max(2, absV * 0.25) / 1.5)) % n;
-    let want = Math.min(this.profile.max[aheadIdx], this.profile.max[this.idx]);
-    const need = Math.max(this.profile.min[aheadIdx], this.profile.min[this.idx]);
+    let want = Math.min(this.plan.max[aheadIdx], this.plan.max[this.idx]);
+    const need = Math.max(this.plan.min[aheadIdx], this.plan.min[this.idx]);
     want = Math.max(want, need);
     // off the line? slow down to get back
     const off = S[this.idx].p.distanceTo(pos);

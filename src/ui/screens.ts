@@ -5,7 +5,8 @@ import type { TrackData } from '../track/types';
 import { BUILTIN_TRACKS } from '../track/tracks/index';
 import { validate } from '../track/route';
 import { trackThumbnail } from '../editor/mapdraw';
-import { DIFFICULTY_NAMES, Difficulty } from '../game/ai';
+import { DRIVERS, getDriver } from '../game/drivers';
+import { CARS, carStats, getCar } from '../game/cars';
 import type { RaceResult } from '../game/session';
 import type { Input } from '../input/input';
 import { isTouchDevice } from '../input/input';
@@ -82,11 +83,66 @@ export async function opponentSelect(
   ui: HTMLElement,
   track: TrackData,
   settings: Settings,
-  a: { start(ai: Difficulty | null, ghost: boolean): void; back(): void; changeDifficulty(d: Difficulty): void },
+  a: { start(ai: string | null, ghost: boolean): void; back(): void; changed(): void },
 ) {
   const ghost = await getGhost(track.id);
   const best = await getBest(track.id);
-  let diff = settings.difficulty as Difficulty;
+  const pickRow = (items: { id: string; el: HTMLElement }[], current: string, set: (id: string) => void) => {
+    const row = h('div', { class: 'picks' });
+    const mark = (id: string) => items.forEach((it) => it.el.classList.toggle('selected', it.id === id));
+    for (const it of items) {
+      it.el.addEventListener('click', () => {
+        mark(it.id);
+        set(it.id);
+        a.changed();
+      });
+      row.append(it.el);
+    }
+    mark(current);
+    return row;
+  };
+  const bar = (label: string, v: number) =>
+    h('div', { class: 'stat' }, h('span', {}, label), h('i', {}, h('b', { style: { width: `${Math.round(v * 100)}%` } })));
+  const carRow = pickRow(
+    CARS.map((c) => {
+      const st = carStats(c);
+      return {
+        id: c.id,
+        el: h(
+          'div',
+          { class: 'pick', title: c.blurb },
+          h('div', { class: 'pick-head' }, h('span', { class: 'swatch', style: { background: c.color } }), h('b', {}, c.name)),
+          bar('Speed', st.speed),
+          bar('Accel', st.accel),
+          bar('Grip', st.grip),
+          bar('Tough', st.tough),
+        ),
+      };
+    }),
+    getCar(settings.car).id,
+    (id) => {
+      settings.car = id;
+      carInfo.textContent = getCar(id).blurb;
+    },
+  );
+  const carInfo = h('p', { class: 'hint-text' }, getCar(settings.car).blurb);
+  const oppRow = pickRow(
+    DRIVERS.map((d) => ({
+      id: d.id,
+      el: h(
+        'div',
+        { class: 'pick', title: d.style },
+        h('div', { class: 'pick-head' }, h('span', { class: 'swatch', style: { background: getCar(d.car).color } }), h('b', {}, d.name)),
+        h('small', {}, getCar(d.car).name),
+      ),
+    })),
+    getDriver(settings.opponent).id,
+    (id) => {
+      settings.opponent = id;
+      oppInfo.textContent = getDriver(id).style;
+    },
+  );
+  const oppInfo = h('p', { class: 'hint-text' }, getDriver(settings.opponent).style);
   const opt = (label: string, sub: string, ai: boolean, gh: boolean, cls = '') =>
     h(
       'button',
@@ -94,7 +150,7 @@ export async function opponentSelect(
         class: 'btn ' + cls,
         style: { flexDirection: 'column', minHeight: '84px', flex: '1 1 150px', gap: '2px' },
         disabled: gh && !ghost,
-        onclick: () => a.start(ai ? diff : null, gh),
+        onclick: () => a.start(ai ? getDriver(settings.opponent).id : null, gh),
       },
       h('span', {}, label),
       h('small', { style: { fontWeight: 600, fontSize: '12px', opacity: 0.8 } }, sub),
@@ -109,21 +165,18 @@ export async function opponentSelect(
         { class: 'panel' },
         h('div', { class: 'row' }, h('h2', { style: { margin: 0 } }, track.name), h('div', { class: 'spacer' }), h('button', { class: 'btn small', onclick: a.back }, '← Back')),
         h('p', { class: 'hint-text' }, `${track.laps} lap${track.laps > 1 ? 's' : ''} · Best time ${fmtTime(best?.time)}${ghost ? ` · Ghost ${fmtTime(ghost.time)}` : ' · No ghost yet'}`),
-        h('h3', {}, 'AI difficulty'),
-        segmented<number>(
-          DIFFICULTY_NAMES.map((n, i) => [i, n] as [number, string]),
-          diff,
-          (v) => {
-            diff = v as Difficulty;
-            a.changeDifficulty(diff);
-          },
-        ),
-        h('h3', {}, 'Opponent'),
+        h('h3', {}, 'Your car'),
+        carRow,
+        carInfo,
+        h('h3', {}, 'AI opponent'),
+        oppRow,
+        oppInfo,
+        h('h3', {}, 'Race'),
         h(
           'div',
           { class: 'row' },
           opt('Solo', 'Just you and the clock', false, false),
-          opt('vs AI', 'Race the computer', true, false, 'primary'),
+          opt('vs AI', 'Race the opponent above', true, false, 'primary'),
           opt('vs Ghost', ghost ? 'Your best run' : 'Finish a race first', false, true, 'sky'),
           opt('vs Both', 'AI and your ghost', true, true, 'lemon'),
         ),

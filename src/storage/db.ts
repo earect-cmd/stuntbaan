@@ -95,7 +95,11 @@ export interface Settings {
   quality: 'low' | 'high';
   sound: boolean;
   camera: 0 | 1 | 2;
-  difficulty: 0 | 1 | 2;
+  /** legacy (before opponents had names) */
+  difficulty?: 0 | 1 | 2;
+  /** chosen AI opponent (drivers.ts) and own car (cars.ts) */
+  opponent: string;
+  car: string;
   /** steering help in loops and corkscrews */
   assist: boolean;
 }
@@ -106,7 +110,8 @@ const DEFAULTS: Settings = {
   quality: 'high',
   sound: true,
   camera: 0,
-  difficulty: 1,
+  opponent: 'sam',
+  car: 'swift',
   assist: true,
 };
 const SKEY = 'stuntbaan.settings';
@@ -120,6 +125,8 @@ export function loadSettings(): Settings {
       const coarse = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
       if (coarse) s.quality = 'low';
     }
+    // older saves had a difficulty level instead of a named opponent
+    if (s.opponent === undefined || (raw && !JSON.parse(raw).opponent && typeof s.difficulty === 'number')) s.opponent = ['clara', 'sam', 'rex'][s.difficulty ?? 1];
     return s;
   } catch {
     return { ...DEFAULTS };

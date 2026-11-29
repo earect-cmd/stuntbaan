@@ -154,6 +154,8 @@ export interface RouteSample {
   jump: boolean;
   /** In or just before a loop / corkscrew: the player gets steering help. */
   assist: boolean;
+  /** A narrow line to follow exactly (chicane). */
+  tight: boolean;
 }
 
 export interface Route {
@@ -214,6 +216,7 @@ export function buildRoute(v: Validation): Route {
         air: !!def.ai?.gap,
         jump: !!def.ai?.gap || !!def.ai?.kicker,
         assist: def.group === 'stunt' && !!def.ai?.minSpeed,
+        tight: !!def.ai?.tight,
       });
     }
   });

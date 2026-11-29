@@ -54,3 +54,26 @@ describe('scenery collisions', () => {
     expect(r.passed).toBe(false);
   });
 });
+
+/** The chicane's concrete blocks: driving straight through crashes. */
+describe('chicane', () => {
+  beforeAll(async () => {
+    await initRapier();
+  });
+  it('driving straight into the blocks is a crash', async () => {
+    const { Race } = await import('../src/game/race');
+    const track = BUILTIN_TRACKS.find((t) => t.id === 'figure8')!;
+    const race = new Race(buildTrack(track), { player: true, ai: null, car: getCar() });
+    const p = race.cars[0];
+    const chicaneSeg = race.route.entries.findIndex((e) => race.route.placements[e.pl].def.id === 'chicane');
+    let crashedAt = -1;
+    while (race.time < 12 && crashedAt < 0) {
+      race.fixedStep({ throttle: p.vehicle.speed < 18 ? 1 : 0.3, brake: 0, steer: 0, handbrake: false });
+      for (const e of race.events) if (e.type === 'crash') crashedAt = p.cp;
+      race.events.length = 0;
+    }
+    race.dispose();
+    expect(crashedAt).toBeGreaterThanOrEqual(chicaneSeg - 1);
+    expect(crashedAt).toBeLessThanOrEqual(chicaneSeg);
+  });
+});

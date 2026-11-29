@@ -5,7 +5,9 @@ import { cellKey } from '../track/layout';
 import { Route, segAt } from '../track/route';
 import { createPhysicsWorld, PhysicsWorld } from '../physics/world';
 import { Controls, NO_CONTROLS, Vehicle } from '../physics/vehicle';
-import { AIDriver, Difficulty, laneAssist, orientationFrom, trackSample } from './ai';
+import { AIDriver, laneAssist, orientationFrom, trackSample } from './ai';
+import type { DriverProfile } from './drivers';
+import { hashString } from '../core/rng';
 import type { CarConfig } from './cars';
 
 export const COUNTDOWN = 3;
@@ -56,7 +58,8 @@ export type RaceEvent =
 
 export interface RaceOptions {
   player: boolean;
-  ai: Difficulty | null;
+  /** AI opponent: a driver profile or its id (old saves: 0..2), or null for none. */
+  ai: DriverProfile | string | number | null;
   car: CarConfig;
   aiCar?: CarConfig;
 }
@@ -112,7 +115,7 @@ export class Race {
         prevQuat: rot.clone(),
       };
       if (s.kind === 'ai') {
-        car.ai = new AIDriver(this.route, opts.ai as Difficulty, s.cfg.grip);
+        car.ai = new AIDriver(this.route, opts.ai as DriverProfile | string | number, s.cfg.grip, hashString(built.track.id));
         car.ai.resetTo(car.sampleIdx);
       }
       this.cars.push(car);
@@ -165,7 +168,8 @@ export class Race {
       let c: Controls = NO_CONTROLS;
       if (this.state === 'countdown') c = { ...NO_CONTROLS, brake: 0, handbrake: true };
       else if (car.crashed) c = NO_CONTROLS;
-      else if (car.finished) c = { throttle: 0, brake: 0.3, steer: 0, handbrake: false };
+      // after the finish: roll to a stop (the brake pedal would start reversing once stopped)
+      else if (car.finished) c = { throttle: 0, brake: car.vehicle.speed > 0.6 ? 0.3 : 0, steer: 0, handbrake: car.vehicle.speed <= 0.6 };
       else if (car.kind === 'player') {
         c = playerControls;
         // Driving aid (steering only, never position or speed): inside loops

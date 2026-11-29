@@ -3,17 +3,17 @@ import { initRapier } from '../src/physics/rapier';
 import { BUILTIN_TRACKS } from '../src/track/tracks/index';
 import { buildTrack } from '../src/track/builder';
 import { Race } from '../src/game/race';
-import { getCar } from '../src/game/cars';
+import { CARS, getCar } from '../src/game/cars';
+import { DRIVERS } from '../src/game/drivers';
 import { NO_CONTROLS } from '../src/physics/vehicle';
-import type { Difficulty } from '../src/game/ai';
 
 /**
  * The automatic proof that every built-in circuit can be completed: the AI
  * drives a full race with the same physics as the player.
  */
-function runAI(trackId: string, difficulty: Difficulty) {
+function runAI(trackId: string, driver: string, carId: string) {
   const track = BUILTIN_TRACKS.find((t) => t.id === trackId)!;
-  const race = new Race(buildTrack(track, { visuals: false }), { player: false, ai: difficulty, car: getCar() });
+  const race = new Race(buildTrack(track), { player: false, ai: driver, car: getCar(carId) });
   const car = race.cars[0];
   let crashes = 0;
   while (race.time < 360 && !car.finished) {
@@ -26,16 +26,32 @@ function runAI(trackId: string, difficulty: Difficulty) {
   return result;
 }
 
-describe('AI completes every built-in circuit', () => {
+describe('every opponent completes every built-in circuit in their own car', () => {
   beforeAll(async () => {
     await initRapier();
   });
   for (const t of BUILTIN_TRACKS) {
-    for (const d of [2, 0] as Difficulty[]) {
-      it(`${t.name} (${['easy', 'medium', 'hard'][d]})`, () => {
-        const r = runAI(t.id, d);
+    for (const d of DRIVERS) {
+      it(`${t.name}: ${d.name} (${getCar(d.car).name})`, () => {
+        const r = runAI(t.id, d.id, d.car);
         expect(r.finished).toBe(true);
         expect(r.laps).toBe(t.laps);
+        // the wild one may crash now and then, the others hardly ever
+        expect(r.crashes).toBeLessThanOrEqual(d.id === 'wanda' ? 2 : 1);
+      }, 120000);
+    }
+  }
+});
+
+describe('every car can complete every built-in circuit', () => {
+  beforeAll(async () => {
+    await initRapier();
+  });
+  for (const t of BUILTIN_TRACKS) {
+    for (const c of CARS) {
+      it(`${t.name}: ${c.name}`, () => {
+        const r = runAI(t.id, 'rex', c.id);
+        expect(r.finished).toBe(true);
         expect(r.crashes).toBeLessThanOrEqual(1);
       }, 120000);
     }
@@ -49,7 +65,7 @@ describe('loop physics', () => {
   });
   function loopRun(cap: number, coastInLoop: boolean) {
     const track = BUILTIN_TRACKS.find((t) => t.id === 'lake')!;
-    const race = new Race(buildTrack(track, { visuals: false }), { player: true, ai: null, car: getCar() });
+    const race = new Race(buildTrack(track), { player: true, ai: null, car: getCar() });
     const p = race.cars[0];
     const loopSeg = race.route.entries.findIndex((e) => race.route.placements[e.pl].def.id === 'loop');
     let crashed = false, passed = false;

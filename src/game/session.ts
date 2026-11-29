@@ -11,7 +11,8 @@ import { CarModel } from '../render/carMesh';
 import { CameraRig } from '../render/cameras';
 import { Race, RaceCar } from './race';
 import { GhostData, GhostPlayer, GhostRecorder } from './ghost';
-import { Difficulty, trackSample } from './ai';
+import { trackSample } from './ai';
+import { getDriver } from './drivers';
 import { getCar, CarConfig } from './cars';
 import { segAt } from '../track/route';
 import { Hud } from '../ui/hud';
@@ -28,7 +29,10 @@ export interface AppContext {
 
 export interface RaceSetup {
   track: TrackData;
-  ai: Difficulty | null;
+  /** opponent id (drivers.ts) or null */
+  ai: string | null;
+  /** player's car id; defaults to the one in the settings */
+  car?: string;
   ghost: boolean;
   testDrive?: boolean;
 }
@@ -92,6 +96,7 @@ export class RaceSession {
   private finishShownAt = -1;
   private bestTime: number | undefined;
   private carCfg: CarConfig = getCar();
+  private oppName = 'AI';
   onFinish: (r: RaceResult) => void = () => {};
   onPause: () => void = () => {};
   private disposed = false;
@@ -102,14 +107,20 @@ export class RaceSession {
     const { renderer, sound, input, settings } = this.app;
     this.built = buildTrack(this.setup.track);
     if (!this.built.route) throw new Error('Track is not valid');
-    this.race = new Race(this.built, { player: true, ai: this.setup.ai, car: this.carCfg });
+    this.carCfg = getCar(this.setup.car ?? settings.car);
+    const driver = this.setup.ai !== null ? getDriver(this.setup.ai) : null;
+    let aiCar = driver ? getCar(driver.car) : undefined;
+    // same car as the player? paint the opponent's differently
+    if (aiCar && aiCar.id === this.carCfg.id) aiCar = { ...aiCar, color: '#8ecae6', accent: '#2f3245' };
+    if (driver) this.oppName = driver.short;
+    this.race = new Race(this.built, { player: true, ai: driver, car: this.carCfg, aiCar });
     this.player = this.race.player!;
     this.race.assist = settings.assist !== false;
     renderer.clearWorld();
     renderer.world.add(buildTrackVisuals(this.built, renderer.quality));
     const shadows = renderer.quality === 'high';
     for (const car of this.race.cars) {
-      const cfg = car.kind === 'ai' ? { ...car.vehicle.cfg, color: '#8ecae6', accent: '#2f3245' } : car.vehicle.cfg;
+      const cfg = car.vehicle.cfg;
       const model = new CarModel(cfg, { shadows });
       renderer.world.add(model.group);
       const engine = sound.addEngine(car.kind === 'player' ? 1 : 0.6);
@@ -119,8 +130,9 @@ export class RaceSession {
       const g = await getGhost(this.setup.track.id);
       if (g && g.frames.length > 14) {
         this.ghostPlayer = new GhostPlayer(g);
-        this.ghostModel = new CarModel({ ...this.carCfg, color: '#bfe6ff', accent: '#ffffff' }, { ghost: true });
-        this.ghostModel.placeWheelsStatic(this.carCfg);
+        const gcar = getCar(g.car);
+        this.ghostModel = new CarModel({ ...gcar, color: '#bfe6ff', accent: '#ffffff' }, { ghost: true });
+        this.ghostModel.placeWheelsStatic(gcar);
         renderer.world.add(this.ghostModel.group);
         this.ghostTracker = new GhostTracker(this.race);
       }
@@ -130,13 +142,19 @@ export class RaceSession {
     this.cams.mode = settings.camera;
     this.hud = new Hud(this.app.ui, {
       laps: this.race.laps,
-      opponents: [this.setup.ai !== null ? 'AI' : null, this.ghostPlayer ? 'Ghost' : null].filter(Boolean) as string[],
+      opponents: [this.setup.ai !== null ? this.oppName : null, this.ghostPlayer ? 'Ghost' : null].filter(Boolean) as string[],
       onCamera: () => this.cycleCamera(),
       onPause: () => this.pause(),
       onSound: () => this.toggleSound(),
       sound: settings.sound,
     });
     this.hud.setBest(this.bestTime);
+    if (isTouchDevice() || settings.control === 'tilt') this.hud.root.classList.add('has-touch');
+    const S = this.race.route.samples;
+    this.hud.setMap(
+      S.filter((_, i) => i % 3 === 0).map((s) => ({ x: s.p.x, z: s.p.z })),
+      { x: S[this.race.route.segStart[0]].p.x, z: S[this.race.route.segStart[0]].p.z },
+    );
     if (isTouchDevice() || settings.control === 'tilt') input.attachTouch(this.hud.root);
     input.onAction = (a) => {
       if (a === 'camera') this.cycleCamera();
@@ -219,6 +237,15 @@ export class RaceSession {
     const pv = this.player.vehicle;
     if (race.state === 'running' && !this.player.finished) this.recorder.record(race.time, pv.position, pv.quaternion);
 
+    // minimap
+    const dots: { x: number; z: number; color: string; me?: boolean; faint?: boolean }[] = [];
+    for (const m of this.models) {
+      const gp = m.model.group.position;
+      dots.push({ x: gp.x, z: gp.z, color: m.car.vehicle.cfg.color, me: m.car === this.player });
+    }
+    if (this.ghostModel?.group.visible) dots.push({ x: this.ghostModel.group.position.x, z: this.ghostModel.group.position.z, color: '#bfe6ff', faint: true });
+    this.hud.updateMap(dots);
+
     // camera
     const pm = this.models.find((m) => m.car === this.player)!.model.group;
     const sm = race.route.samples[this.player.sampleIdx];
@@ -260,7 +287,7 @@ export class RaceSession {
       return null;
     };
     const ai = race.opponent;
-    if (ai) opp.push({ name: 'AI', ahead: race.progressOf(ai) > mine, gap: gapAt(ai.cpTimes) });
+    if (ai) opp.push({ name: this.oppName, ahead: race.progressOf(ai) > mine, gap: gapAt(ai.cpTimes) });
     if (this.ghostTracker) opp.push({ name: 'Ghost', ahead: this.ghostTracker.progress() > mine && !p.finished, gap: gapAt(this.ghostTracker.cpTimes) });
     this.hud.setOpponents(opp);
   }
@@ -313,7 +340,7 @@ export class RaceSession {
     const newRecord = prev === undefined || time < prev;
     if (newRecord) await saveBest({ trackId: this.setup.track.id, time, lap: p.bestLap });
     const ai = this.race.opponent;
-    const ghost = this.recorder.finish(this.setup.track.id, time);
+    const ghost = this.recorder.finish(this.setup.track.id, time, this.carCfg.id);
     const position = ai && ai.finished && ai.finishTime < time ? 2 : 1;
     this.onFinish({
       finished: true,

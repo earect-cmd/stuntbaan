@@ -1,6 +1,7 @@
 import { ROAD_W, TILE } from '../core/constants';
 import { Placement, place } from '../track/layout';
-import { PIECES } from '../track/pieces';
+import { CHICANE_BLOCKS, PIECES } from '../track/pieces';
+import { Vector3 } from 'three';
 import { PlacedPiece, TrackData, piecesOf, terrainLevel } from '../track/types';
 
 /**
@@ -243,6 +244,27 @@ export function drawPiece(ctx: CanvasRenderingContext2D, pl: Placement, view: Ma
       const [dx, dy] = dirAt(u);
       ctx.beginPath();
       ctx.ellipse(x, y, s * 0.2, s * 0.08, Math.atan2(dy, dx) + Math.PI / 2, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  } else if (id === 'chicane') {
+    // the two blocks
+    ctx.fillStyle = '#d9d1c5';
+    ctx.strokeStyle = '#e5566d';
+    ctx.lineWidth = Math.max(1, s * 0.03);
+    for (const b of CHICANE_BLOCKS) {
+      const corners = [
+        [b.x - b.w / 2, b.z - 1.2],
+        [b.x + b.w / 2, b.z - 1.2],
+        [b.x + b.w / 2, b.z + 1.2],
+        [b.x - b.w / 2, b.z + 1.2],
+      ].map(([x, z]) => {
+        const p = new Vector3(x, 0, z).applyMatrix4(pl.matrix);
+        return toScreen(view, p.x, p.z);
+      });
+      ctx.beginPath();
+      corners.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+      ctx.closePath();
+      ctx.fill();
       ctx.stroke();
     }
   } else if (id === 'kicker') {

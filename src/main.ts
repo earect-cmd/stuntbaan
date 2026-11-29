@@ -14,7 +14,6 @@ import { AppContext, RaceResult, RaceSession, RaceSetup } from './game/session';
 import { h, toast } from './ui/dom';
 import { mainMenu, opponentSelect, pauseScreen, resultsScreen, settingsScreen, show, trackSelect } from './ui/screens';
 import { openEditor } from './editor/editor';
-import type { Difficulty } from './game/ai';
 
 type State = 'menu' | 'race' | 'editor';
 
@@ -133,10 +132,7 @@ class App implements AppContext {
     await opponentSelect(this.ui, t, this.settings, {
       start: (ai, ghost) => void this.startRace({ track: t, ai, ghost }),
       back: () => void this.toTrackSelect(),
-      changeDifficulty: (d: Difficulty) => {
-        this.settings.difficulty = d;
-        this.saveSettings();
-      },
+      changed: () => this.saveSettings(),
     });
   }
 
