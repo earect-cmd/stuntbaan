@@ -35,6 +35,9 @@ export interface RaceCar {
   crashTimer: number;
   crashReason: string;
   crashes: number;
+  /** failed attempts in a row at the same spot (route segment `failSeg`) */
+  fails: number;
+  failSeg: number;
   stuckTimer: number;
   /** time at each checkpoint, index = lap * segments + cp */
   cpTimes: number[];
@@ -107,6 +110,8 @@ export class Race {
         crashTimer: 0,
         crashReason: '',
         crashes: 0,
+        fails: 0,
+        failSeg: -1,
         stuckTimer: 0,
         cpTimes: [],
         hint: '',
@@ -223,6 +228,11 @@ export class Race {
       car.hint = '';
       if (seg === nxt) {
         car.cp = seg;
+        // got two pieces past the spot where it kept crashing: problem solved
+        if (car.failSeg >= 0 && (seg - car.failSeg + n) % n === 2) {
+          car.fails = 0;
+          car.failSeg = -1;
+        }
         car.cpTimes[car.lap * n + seg] = this.time;
         this.events.push({ type: 'checkpoint', car, index: car.lap * n + seg });
         if (seg === 0) {
@@ -266,6 +276,11 @@ export class Race {
     if (car.crashed || car.finished) return;
     car.crashed = true;
     car.crashes++;
+    if (car.failSeg === car.cp) car.fails++;
+    else {
+      car.failSeg = car.cp;
+      car.fails = 1;
+    }
     car.crashReason = reason;
     car.crashTimer = reason === 'Reset' ? 0.5 : CRASH_PAUSE;
     this.events.push({ type: 'crash', car, reason });
@@ -277,34 +292,74 @@ export class Race {
     this.crash(car, 'Reset');
   }
 
+  /** Needs speed: a jump, a loop or a corkscrew. */
+  private isStunt(seg: number) {
+    const R = this.route;
+    const e = R.entries[seg];
+    const d = R.placements[e.pl].def;
+    return !!d.ai?.minSpeed || (!!d.ai?.kicker && !e.reversed) || !!d.ai?.gap;
+  }
+
+  private segLength(seg: number) {
+    const R = this.route;
+    const a = R.segStart[seg];
+    const b = seg + 1 < R.entries.length ? R.segStart[seg + 1] : R.samples.length;
+    return (b - a) * 1.5;
+  }
+
   private respawn(car: RaceCar) {
     const R = this.route;
     const n = R.entries.length;
-    const S = R.samples;
     const defOf = (seg: number) => R.placements[R.entries[seg].pl].def;
-    // find a safe piece with enough run-up before the next stunt
+    // AI stuck at the same stunt again and again (too little run-up on this
+    // circuit for its car): put it on the far side so the race goes on
+    if (car.kind === 'ai' && car.fails >= 3) {
+      let s2 = car.cp;
+      // the crash may be on the stunt itself or just after it (a short landing)
+      let seenStunt = [0, 1, 2].some((b) => this.isStunt((car.cp - b + n) % n));
+      for (let k = 1; k < Math.min(n, 8); k++) {
+        const seg = (car.cp + k) % n;
+        if (seg === 0) break; // never skip the finish line
+        if (this.isStunt(seg)) seenStunt = true;
+        else if (seenStunt && defOf(seg).safe) {
+          s2 = seg;
+          break;
+        }
+      }
+      if (s2 !== car.cp) {
+        car.fails = 0;
+        car.failSeg = -1;
+        this.placeAt(car, s2);
+        return;
+      }
+    }
+    // find a safe piece with enough run-up before the next stunt; after each
+    // failed attempt at the same spot, start further back (more speed)
+    const need = 75 + 55 * Math.max(0, car.fails - 1);
     let seg = car.cp;
     for (let k = 0; k < n; k++) {
-      const def = defOf(seg);
-      let ok = def.safe;
+      let ok = defOf(seg).safe;
       if (ok) {
-        // run-up: distance from this piece to the next piece that needs speed
         let dist = 0;
-        for (let m = 0; m < 4; m++) {
+        for (let m = 0; m < n; m++) {
           const s2 = (seg + m) % n;
-          const d2 = defOf(s2);
-          if (m > 0 && (d2.ai?.minSpeed || d2.ai?.kicker)) {
-            if (dist < 75) ok = false;
+          if (m > 0 && this.isStunt(s2)) {
+            if (dist < need) ok = false;
             break;
           }
-          const a = R.segStart[s2];
-          const b = s2 + 1 < n ? R.segStart[s2 + 1] : S.length;
-          dist += (b - a) * 1.5;
+          dist += this.segLength(s2);
+          if (dist >= need) break;
         }
       }
       if (ok || seg === 0) break;
       seg = (seg - 1 + n) % n;
     }
+    this.placeAt(car, seg);
+  }
+
+  /** Puts a car (standing still) on route segment `seg`, as if it had just passed that checkpoint. */
+  private placeAt(car: RaceCar, seg: number) {
+    const R = this.route;
     car.cp = seg;
     const idx = R.segStart[seg] + 2;
     const { pos, rot } = this.spawnPose(idx, 0, car.vehicle.cfg);

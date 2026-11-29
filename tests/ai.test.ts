@@ -88,3 +88,23 @@ describe('loop physics', () => {
     expect(r.crashed).toBe(false);
   });
 });
+
+/** On a home-made circuit a jump may be impossible to clear: the AI must not retry it forever. */
+describe('AI never gets stuck at a jump it cannot make', () => {
+  beforeAll(async () => {
+    await initRapier();
+  });
+  it('a chasm right after a sharp curve (too little run-up)', async () => {
+    const { TrackTurtle } = await import('../src/track/turtle');
+    const t = new TrackTurtle(10, 16, 0);
+    t.add('start').s(2).R().jump('gapc').s(1).R().close();
+    const race = new Race(buildTrack(t.toTrack({ id: 'no-runup', name: 'No run-up', laps: 2 })), { player: false, ai: 'sam', car: getCar('swift') });
+    const car = race.cars[0];
+    while (race.time < 300 && !car.finished) {
+      race.fixedStep(NO_CONTROLS);
+      race.events.length = 0;
+    }
+    race.dispose();
+    expect(car.finished).toBe(true);
+  }, 120000);
+});
