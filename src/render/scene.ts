@@ -22,6 +22,8 @@ import type { ThemeDef } from '../track/themes';
 
 export type Quality = 'low' | 'high';
 
+const SUN_OFFSET = new Vector3(-120, 220, 90);
+
 export const SKY = {
   zenith: new Color('#6fb2e8'),
   horizon: new Color('#dcebf2'),
@@ -108,8 +110,7 @@ export class GameRenderer {
   followShadow(p: Vector3) {
     this.shadowTarget.copy(p);
     this.sun.target.position.copy(p);
-    this.sun.position.copy(p).add(new Vector3(-120, 220, 90));
-    this.sky.position.copy(this.camera.position);
+    this.sun.position.copy(p).add(SUN_OFFSET);
   }
 
   render() {
@@ -132,6 +133,7 @@ export class GameRenderer {
   }
 
   clearWorld() {
+    this.world.userData.track = undefined;
     for (const c of [...this.world.children]) {
       this.world.remove(c);
       c.traverse((o) => {
@@ -164,8 +166,9 @@ function paintSky(m: Mesh) {
   for (let i = 0; i < pos.count; i++) {
     const y = pos.getY(i) / 3000;
     if (y > 0) c.copy(SKY.horizon).lerp(SKY.zenith, Math.pow(Math.min(1, y * 2.2), 0.6));
-    if (y > -0.02 && y < 0.12) c.lerp(SKY.glow, 0.45 * (1 - Math.abs(y - 0.03) / 0.09));
     else c.copy(SKY.horizon).lerp(SKY.ground, Math.min(1, -y * 3));
+    // a warm glow just around the horizon
+    if (y > -0.02 && y < 0.12) c.lerp(SKY.glow, 0.45 * (1 - Math.abs(y - 0.03) / 0.09));
     col.setXYZ(i, c.r, c.g, c.b);
   }
   col.needsUpdate = true;

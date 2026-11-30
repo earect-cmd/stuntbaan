@@ -36,6 +36,8 @@ Open daarna **http://localhost:5173** in Chrome of Edge.
 | --- | --- |
 | `npm test` | Snelle tests: alle circuits zijn geldig, alle tegels sluiten aan, de validatie vindt fouten, de editor-logica klopt, en **de AI rijdt elk voorgemaakt circuit volledig uit** (makkelijk en moeilijk) met dezelfde fysica als de speler. Ook getest: te traag een looping in = eraf vallen. |
 | `npm run e2e` | Speelt het echte spel in Edge (onzichtbaar): menu's, race tegen de AI, camera's, pauze, editor (circuit bouwen, valideren, testrit, opslaan) en de aanraakknoppen in telefoonformaat. Eerst `npm run dev` starten. Screenshots komen in `scratch/shots/`. |
+| `npm run playtest` | Proefritten op alle circuits via de echte menu's, met het **toetsenbord**: een testrijder tikt de pijltjestoetsen aan zoals een mens (gas, rem, sturen, R). Elke rit met een andere auto en tegenstander; meldt tijd, crashes en beeldjes per seconde. Duurt ongeveer 15 minuten (`npm run dev` eerst). |
+| `npm run editortest` | Bouwt via klikken in de editor een circuit met kombocht, tunnel, halfpipe, chicane, brug over de eigen weg en schans; schildert onverhard en ijs, kiest een landschap, test ongedaan maken, slaat op en rijdt een testrit met het toetsenbord. |
 | `npm run build` en daarna `npm run preview` + `npm run test:offline` | Bouwt de app zoals hij gepubliceerd wordt en controleert dat hij **zonder netwerk** (vliegtuigmodus) start en dat je kunt racen. |
 
 ---

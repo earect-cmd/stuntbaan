@@ -200,8 +200,8 @@ const straight: PieceDef = {
 // ---------------------------------------------------------------- chicane
 // Two concrete blocks, one on each side, that you have to slalom round. They
 // are solid: hitting one at speed is a crash.
-const CHI_A = 1.8; // sideways swing of the driving line
-const CHI_BLOCK = { len: 2.4, h: 1.2, gap: 0.6 }; // a car (1.9 m wide) cannot pass straight through
+const CHI_A = 1.3; // sideways swing of the driving line (gentle enough for keyboard / touch steering)
+const CHI_BLOCK = { len: 1.8, h: 1.2, gap: 0.8 }; // a car (1.9 m wide) cannot pass straight through
 /** Block centre (local): the first block sits on the left, the second on the right. */
 export const CHICANE_BLOCKS = [
   { x: -(HW + CHI_BLOCK.gap) / 2, z: H / 2, w: HW - CHI_BLOCK.gap },
@@ -699,18 +699,24 @@ interface CorkTable {
 }
 
 /** First half of the curve (to the top), integrated with Frenet-Serret. */
-function corkHalf(k0: number, t0: number) {
+function corkHalf(k0: number, t0: number, endOnly = false) {
   const p = v3(0, 0, 0), T = v3(0, 0, -1), N = v3(0, 1, 0);
   const ps = [p.clone()], ns = [N.clone()];
+  const B = v3(0, 0, 0), T2 = v3(0, 0, 0), N2 = v3(0, 0, 0);
   const steps = Math.round(CORK_L / 2 / CORK_DS);
   for (let k = 0; k < steps; k++) {
     const r = smoother(Math.min(1, (k * CORK_DS) / CORK_LR));
-    const B = T.clone().cross(N);
+    B.copy(T).cross(N);
     p.addScaledVector(T, CORK_DS);
-    const T2 = T.clone().addScaledVector(N, k0 * r * CORK_DS);
-    const N2 = N.clone().addScaledVector(T, -k0 * r * CORK_DS).addScaledVector(B, t0 * r * CORK_DS);
+    T2.copy(T).addScaledVector(N, k0 * r * CORK_DS);
+    N2.copy(N).addScaledVector(T, -k0 * r * CORK_DS).addScaledVector(B, t0 * r * CORK_DS);
     T.copy(T2).normalize();
     N.copy(N2).addScaledVector(T, -N2.dot(T)).normalize();
+    if (endOnly) continue;
+    ps.push(p.clone());
+    ns.push(N.clone());
+  }
+  if (endOnly) {
     ps.push(p.clone());
     ns.push(N.clone());
   }
@@ -721,13 +727,20 @@ const corkTables = new Map<number, CorkTable>();
 function corkTable(mirror: number): CorkTable {
   const cached = corkTables.get(mirror);
   if (cached) return cached;
+  if (mirror < 0) {
+    // the left-hand corkscrew is the right-hand one mirrored (x -> -x)
+    const r = corkTable(1);
+    const t = { p: r.p.map((q) => v3(-q.x, q.y, q.z)), n: r.n.map((q) => v3(-q.x, q.y, q.z)), run: r.run };
+    corkTables.set(mirror, t);
+    return t;
+  }
   // roll direction: the car must end up on the `mirror` side
-  const t0 = corkHalf(0.0564, CORK_T0).ps[Math.round(CORK_L / 2 / CORK_DS)].x * mirror > 0 ? CORK_T0 : -CORK_T0;
+  const t0 = corkHalf(0.0564, CORK_T0, true).ps[1].x * mirror > 0 ? CORK_T0 : -CORK_T0;
   // bend strength: chosen so the top is exactly half a tile to the side
   let lo = 0.05, hi = 0.064;
   for (let it = 0; it < 32; it++) {
     const mid = (lo + hi) / 2;
-    const r = corkHalf(mid, t0).ps;
+    const r = corkHalf(mid, t0, true).ps;
     if (Math.abs(r[r.length - 1].x) < H) lo = mid;
     else hi = mid;
   }

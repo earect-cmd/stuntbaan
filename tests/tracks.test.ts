@@ -46,7 +46,7 @@ describe('pieces', () => {
     });
     it(`${def.id}: builds geometry`, () => {
       const t = mk([[def.id, 5, 5, 0, def.support === 'pillars' ? 1 : 0]]);
-      const b = buildTrack(t, { visuals: false });
+      const b = buildTrack(t);
       if (def.id !== 'gapw' && def.id !== 'gapc') expect(b.solid.indices.length).toBeGreaterThan(0);
       expect(b.road.positions.every(Number.isFinite)).toBe(true);
     });

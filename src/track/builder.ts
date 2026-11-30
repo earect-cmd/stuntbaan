@@ -57,8 +57,7 @@ export function terrainHeightAt(t: Terrain, x: number, z: number): number {
   return (h00 * (1 - u) + h10 * u) * (1 - v) + (h01 * (1 - u) + h11 * u) * v;
 }
 
-/** `visuals` is kept for older callers; everything is always built. */
-export function buildTrack(track: TrackData, _opts: { visuals?: boolean } = {}): BuiltTrack {
+export function buildTrack(track: TrackData): BuiltTrack {
   const validation = validate(track);
   const route = validation.ok ? buildRoute(validation) : null;
   const seed = track.seed ?? hashString(track.id);

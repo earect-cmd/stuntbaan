@@ -275,10 +275,10 @@ export function drawPiece(ctx: CanvasRenderingContext2D, pl: Placement, view: Ma
     ctx.lineWidth = Math.max(1, s * 0.03);
     for (const b of CHICANE_BLOCKS) {
       const corners = [
-        [b.x - b.w / 2, b.z - 1.2],
-        [b.x + b.w / 2, b.z - 1.2],
-        [b.x + b.w / 2, b.z + 1.2],
-        [b.x - b.w / 2, b.z + 1.2],
+        [b.x - b.w / 2, b.z - 0.9],
+        [b.x + b.w / 2, b.z - 0.9],
+        [b.x + b.w / 2, b.z + 0.9],
+        [b.x - b.w / 2, b.z + 0.9],
       ].map(([x, z]) => {
         const p = new Vector3(x, 0, z).applyMatrix4(pl.matrix);
         return toScreen(view, p.x, p.z);

@@ -2,8 +2,6 @@ import {
   BufferAttribute,
   BufferGeometry,
   Color,
-  ConeGeometry,
-  CylinderGeometry,
   DodecahedronGeometry,
   DoubleSide,
   Group,
@@ -16,12 +14,12 @@ import {
   Vector3,
 } from 'three';
 import { MARGIN, TILE, WATER_Y } from '../core/constants';
-import { hashString, makeRng, valueNoise2 } from '../core/rng';
+import { hashString, valueNoise2 } from '../core/rng';
 import type { BuiltTrack, Terrain } from '../track/builder';
 import { cellKey } from '../track/layout';
 import type { MeshData } from '../track/mesh';
 import type { Quality } from './scene';
-import { ThemeDef, buildingParts, getTheme, partGeometry, treeParts, Part, TreeKind } from '../track/themes';
+import { ThemeDef, buildingParts, getTheme, partPositions, treeParts, Part, TreeKind } from '../track/themes';
 
 const DEEP = new Color('#8f7f72');
 
@@ -163,35 +161,13 @@ function waterMesh(built: BuiltTrack, th: ThemeDef): Mesh {
   return m;
 }
 
-function mergeColored(parts: [BufferGeometry, Color][]): BufferGeometry {
-  const pos: number[] = [];
-  const col: number[] = [];
-  for (const [g0, c] of parts) {
-    const g = g0.index ? g0.toNonIndexed() : g0;
-    const p = g.getAttribute('position');
-    for (let i = 0; i < p.count; i++) {
-      pos.push(p.getX(i), p.getY(i), p.getZ(i));
-      col.push(c.r, c.g, c.b);
-    }
-  }
-  const g = new BufferGeometry();
-  g.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
-  g.setAttribute('color', new BufferAttribute(new Float32Array(col), 3));
-  g.computeVertexNormals();
-  return g;
-}
-
 /** Bakes many shapes (each with its own colour) into one mesh: one draw call for all trees / buildings. */
 class ShapeBatch {
   pos: number[] = [];
   col: number[] = [];
-  add(g: BufferGeometry, c: Color) {
-    const p = g.getAttribute('position');
-    for (let i = 0; i < p.count; i++) {
-      this.pos.push(p.getX(i), p.getY(i), p.getZ(i));
-      this.col.push(c.r, c.g, c.b);
-    }
-    g.dispose();
+  add(part: Part, m: Matrix4, c: Color) {
+    const n = partPositions(part, m, this.pos);
+    for (let i = 0; i < n; i++) this.col.push(c.r, c.g, c.b);
   }
   mesh(shadows: boolean): Mesh | null {
     if (!this.pos.length) return null;
@@ -240,7 +216,7 @@ export function buildTrackVisuals(built: BuiltTrack, quality: Quality): Group {
     if (!parts.has(t.kind)) parts.set(t.kind, treeParts(t.kind));
     q.setFromAxisAngle(yAxis, t.r);
     m.compose(v.set(t.x, t.y - 0.2, t.z), q, new Vector3(t.s, t.h, t.s));
-    for (const part of parts.get(t.kind)!) trees.add(partGeometry(part, m), part.color === 'tint' ? tints[t.tint % tints.length] : colorOf(part.color));
+    for (const part of parts.get(t.kind)!) trees.add(part, m, part.color === 'tint' ? tints[t.tint % tints.length] : colorOf(part.color));
   }
   const tm = trees.mesh(shadows);
   if (tm) group.add(tm);
@@ -248,7 +224,7 @@ export function buildTrackVisuals(built: BuiltTrack, quality: Quality): Group {
   for (const b of built.scenery.buildings) {
     q.setFromAxisAngle(yAxis, b.r);
     m.compose(v.set(b.x, b.y, b.z), q, new Vector3(1, 1, 1));
-    for (const part of buildingParts(b.kind)) houses.add(partGeometry(part, m), colorOf(part.color));
+    for (const part of buildingParts(b.kind)) houses.add(part, m, colorOf(part.color));
   }
   const hm = houses.mesh(shadows);
   if (hm) group.add(hm);

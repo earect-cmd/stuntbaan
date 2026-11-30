@@ -9,7 +9,7 @@ import { BuiltTrack, buildTrack } from '../track/builder';
 import { buildTrackVisuals } from '../render/trackMesh';
 import { getTheme } from '../track/themes';
 import { CarModel } from '../render/carMesh';
-import { CameraRig } from '../render/cameras';
+import { CAMERA_NAMES, CameraRig } from '../render/cameras';
 import { Race, RaceCar } from './race';
 import { GhostData, GhostPlayer, GhostRecorder } from './ghost';
 import { trackSample } from './ai';
@@ -102,6 +102,12 @@ export class RaceSession {
   onFinish: (r: RaceResult) => void = () => {};
   onPause: () => void = () => {};
   private disposed = false;
+  private gp = new Vector3();
+  private gq = new Quaternion();
+  private playerModel!: CarModel;
+  /** minimap: x, z, kind (0 me, 1 opponent, 2 ghost) per dot, and colours per kind */
+  private dots: number[] = [];
+  private dotColors: string[] = [];
 
   constructor(private app: AppContext, public setup: RaceSetup) {}
 
@@ -121,6 +127,7 @@ export class RaceSession {
     renderer.clearWorld();
     renderer.setTheme(getTheme(this.setup.track.theme));
     renderer.world.add(buildTrackVisuals(this.built, renderer.quality));
+    renderer.world.userData.track = this.setup.track; // the menu can keep showing it afterwards
     const shadows = renderer.quality === 'high';
     for (const car of this.race.cars) {
       const cfg = car.vehicle.cfg;
@@ -129,6 +136,8 @@ export class RaceSession {
       const engine = sound.addEngine(car.kind === 'player' ? 1 : 0.6);
       this.models.push({ car, model, engine });
     }
+    this.playerModel = this.models.find((m) => m.car === this.player)!.model;
+    this.dotColors = [this.carCfg.color, this.race.opponent?.vehicle.cfg.color ?? '#8ecae6', '#bfe6ff'];
     if (this.setup.ghost) {
       const g = await getGhost(this.setup.track.id);
       if (g && g.frames.length > 14) {
@@ -171,7 +180,7 @@ export class RaceSession {
 
   private cycleCamera() {
     this.cams.next();
-    this.hud.flash(['Chase camera', 'Bumper camera', 'Trackside camera'][this.cams.mode]);
+    this.hud.flash(`${CAMERA_NAMES[this.cams.mode]} camera`);
   }
 
   private toggleSound() {
@@ -215,22 +224,18 @@ export class RaceSession {
     const a = this.paused ? 1 : race.alpha;
     for (const m of this.models) {
       const v = m.car.vehicle;
-      const p = m.car.prevPos.clone().lerp(v.position, a);
-      const q = m.car.prevQuat.clone().slerp(v.quaternion, a);
-      const wheels = v.wheels.map((w) => {
-        const local = w.local.clone();
-        local.y -= w.length;
-        return { local, steer: w.steer, spin: w.spin };
-      });
-      m.model.setPose(p, q, wheels);
+      const g = m.model.group;
+      g.position.copy(m.car.prevPos).lerp(v.position, a);
+      g.quaternion.copy(m.car.prevQuat).slerp(v.quaternion, a);
+      m.model.setWheels(v.wheels);
       if (!this.paused) {
-        const dist = m.car === this.player ? 1 : Math.max(0, 1 - p.distanceTo(this.player.vehicle.position) / 120);
+        const dist = m.car === this.player ? 1 : Math.max(0, 1 - g.position.distanceTo(this.player.vehicle.position) / 120);
         sound.setEngine(m.engine, m.car.crashed ? 0 : v.rpm, v.throttleIn, dist);
       }
     }
     // ghost
     if (this.ghostPlayer && this.ghostModel) {
-      const gp = new Vector3(), gq = new Quaternion();
+      const gp = this.gp, gq = this.gq;
       const t = Math.max(0, race.time);
       const alive = this.ghostPlayer.sample(t, gp, gq);
       this.ghostModel.group.visible = alive || t < this.ghostPlayer.data.time + 2;
@@ -242,20 +247,20 @@ export class RaceSession {
     if (race.state === 'running' && !this.player.finished) this.recorder.record(race.time, pv.position, pv.quaternion);
 
     // minimap
-    const dots: { x: number; z: number; color: string; me?: boolean; faint?: boolean }[] = [];
-    for (const m of this.models) {
-      const gp = m.model.group.position;
-      dots.push({ x: gp.x, z: gp.z, color: m.car.vehicle.cfg.color, me: m.car === this.player });
-    }
-    if (this.ghostModel?.group.visible) dots.push({ x: this.ghostModel.group.position.x, z: this.ghostModel.group.position.z, color: '#bfe6ff', faint: true });
-    this.hud.updateMap(dots);
+    const dots = this.dots;
+    dots.length = 0;
+    if (this.ghostModel?.group.visible) dots.push(this.ghostModel.group.position.x, this.ghostModel.group.position.z, 2);
+    for (const m of this.models) if (m.car !== this.player) dots.push(m.model.group.position.x, m.model.group.position.z, 1);
+    const me = this.playerModel.group.position;
+    dots.push(me.x, me.z, 0); // own car last: always on top
+    this.hud.updateMap(dots, this.dotColors);
 
     // camera
-    const pm = this.models.find((m) => m.car === this.player)!.model.group;
+    const pm = this.playerModel.group;
     const sm = race.route.samples[this.player.sampleIdx];
     // the road's normal under the car (when the car is on or just above the road)
     const onRoad = !sm.air && sm.p.distanceTo(pm.position) < 7 && pv.wheelsOnGround > 0;
-    this.cams.update(dt, pm.position, pm.quaternion, pv.velocity, sm.s, this.player.crashed, onRoad ? sm.up : null, sm.rigid);
+    this.cams.update(dt, pm.position, pm.quaternion, pv.velocity, this.player.crashed, onRoad ? sm.up : null, sm.rigid);
     renderer.followShadow(pm.position);
     renderer.render();
 
@@ -321,8 +326,6 @@ export class RaceSession {
             this.hud.flash(`Lap ${this.hud.fmt(e.lapTime)}`);
           }
           break;
-        case 'checkpoint':
-          break;
         case 'finish':
           if (e.car === this.player) {
             sound.chime();
@@ -370,7 +373,11 @@ export class RaceSession {
     this.app.input.onAction = () => {};
     this.app.sound.stopEngines();
     this.hud?.dispose();
-    for (const m of this.models) m.model.dispose();
+    for (const m of this.models) {
+      m.model.group.removeFromParent();
+      m.model.dispose();
+    }
+    this.ghostModel?.group.removeFromParent();
     this.ghostModel?.dispose();
     this.race?.dispose();
   }

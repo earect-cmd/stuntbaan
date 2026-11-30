@@ -11,15 +11,6 @@ export interface HudOptions {
   sound: boolean;
 }
 
-export interface MapDot {
-  x: number;
-  z: number;
-  color: string;
-  /** the player's own car is drawn larger */
-  me?: boolean;
-  faint?: boolean;
-}
-
 export interface HudState {
   speed: number;
   rpm: number;
@@ -41,6 +32,7 @@ export class Hud {
   private last = 0;
   private map: HTMLCanvasElement;
   private mapBg: HTMLCanvasElement | null = null;
+  private mapCtx: CanvasRenderingContext2D | null = null;
   private mapTf = { ox: 0, oz: 0, k: 1, size: 0 };
   fmt = fmtTime;
 
@@ -161,21 +153,25 @@ export class Hud {
     this.mapBg = bg;
   }
 
-  updateMap(dots: MapDot[]) {
+  /**
+   * Car dots on the minimap. `dots` is a flat list x, z, kind (0 = you,
+   * 1 = opponent, 2 = ghost), drawn in order (put yourself last);
+   * `colors` gives the colour per kind.
+   */
+  updateMap(dots: readonly number[], colors: readonly string[]) {
     if (!this.mapBg) return;
-    const c = this.map.getContext('2d')!;
+    const c = (this.mapCtx ??= this.map.getContext('2d')!);
     const tf = this.mapTf;
     c.clearRect(0, 0, tf.size, tf.size);
     c.drawImage(this.mapBg, 0, 0);
-    // own car last, so it is always on top
-    for (const d of [...dots].sort((a, b) => Number(!!a.me) - Number(!!b.me))) {
-      const r = tf.size * (d.me ? 0.05 : 0.038);
-      c.globalAlpha = d.faint ? 0.6 : 1;
-      c.fillStyle = d.color;
-      c.strokeStyle = 'white';
-      c.lineWidth = Math.max(1.5, tf.size * 0.014);
+    c.strokeStyle = 'white';
+    c.lineWidth = Math.max(1.5, tf.size * 0.014);
+    for (let k = 0; k < dots.length; k += 3) {
+      const kind = dots[k + 2];
+      c.globalAlpha = kind === 2 ? 0.6 : 1;
+      c.fillStyle = colors[kind];
       c.beginPath();
-      c.arc(d.x * tf.k + tf.ox, d.z * tf.k + tf.oz, r, 0, Math.PI * 2);
+      c.arc(dots[k] * tf.k + tf.ox, dots[k + 1] * tf.k + tf.oz, tf.size * (kind === 0 ? 0.05 : 0.038), 0, Math.PI * 2);
       c.fill();
       c.stroke();
     }
@@ -190,7 +186,9 @@ export class Hud {
     for (const o of list) {
       const v = this.el['opp_' + o.name];
       if (!v) continue;
-      v.textContent = `${o.ahead ? 'ahead' : 'behind'}${o.gap !== null ? '  ' + fmtGap(o.gap) + 's' : ''}`;
+      const text = `${o.ahead ? 'ahead' : 'behind'}${o.gap !== null ? '  ' + fmtGap(o.gap) + 's' : ''}`;
+      if (v.textContent === text) continue; // unchanged: leave the page alone
+      v.textContent = text;
       const chip = v.parentElement!;
       chip.classList.toggle('good', !o.ahead);
       chip.classList.toggle('bad', o.ahead);

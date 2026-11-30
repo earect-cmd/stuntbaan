@@ -1,5 +1,4 @@
 import './editor.css';
-import { toast } from '../ui/dom';
 import { canStack, place, sharesEdge } from '../track/layout';
 import { rotatedSize } from '../track/layout';
 import { PALETTE_ORDER, PIECES, getPiece, surfaceAllowed } from '../track/pieces';

@@ -201,16 +201,6 @@ canvas.game {
   flex: 1;
 }
 
-.topbar {
-  position: absolute;
-  top: calc(10px + var(--safe-t));
-  left: calc(12px + var(--safe-l));
-  right: calc(12px + var(--safe-r));
-  display: flex;
-  gap: 10px;
-  align-items: center;
-}
-
 /* ------------------------------------------------------------ track cards */
 .cards {
   display: grid;
@@ -257,35 +247,6 @@ canvas.game {
 }
 
 /* car / opponent pickers */
-.picks {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 8px;
-}
-.pick {
-  background: white;
-  border-radius: 12px;
-  box-shadow: 0 2px 8px rgba(45, 48, 71, 0.1);
-  padding: 7px 9px;
-  cursor: pointer;
-  border: 3px solid transparent;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  font-size: 13px;
-}
-.pick.selected {
-  border-color: var(--coral);
-}
-.pick small {
-  color: var(--ink-soft);
-}
-.pick-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 14px;
-}
 /* car / opponent carousels */
 .pickers {
   display: grid;
@@ -411,13 +372,6 @@ canvas.game {
 @media (max-height: 460px) {
   .car-photo {
     aspect-ratio: 16 / 7;
-  }
-  .pick-head {
-    font-size: 12px;
-  }
-  .pick .portrait {
-    width: 34px;
-    height: 34px;
   }
 }
 .portrait {
@@ -820,14 +774,6 @@ input[type='range'] {
 
 /* small landscape phones */
 @media (max-height: 460px) {
-  .picks {
-    grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
-    gap: 6px;
-  }
-  .pick {
-    padding: 4px 7px;
-    gap: 1px;
-  }
   .stat {
     font-size: 10px;
   }

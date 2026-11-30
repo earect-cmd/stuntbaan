@@ -200,7 +200,6 @@ export class CarModel {
         m.transparent = true;
         m.opacity = 0.38;
         m.depthWrite = false;
-        m.color.multiplyScalar(1);
       }
       bodyMat.emissive = new Color('#9fd8ff');
       bodyMat.emissiveIntensity = 0.35;
@@ -212,17 +211,20 @@ export class CarModel {
   }
 
   /** Update from physics pose + wheel transforms (local to the car). */
-  setPose(p: Vector3, q: Quaternion, wheels?: { local: Vector3; steer: number; spin: number }[]) {
+  setPose(p: Vector3, q: Quaternion) {
     this.group.position.copy(p);
     this.group.quaternion.copy(q);
-    if (wheels) {
-      wheels.forEach((w, i) => {
-        const wg = this.wheels[i];
-        wg.position.copy(w.local);
-        wg.rotation.set(0, -w.steer, 0);
-        wg.children[0].rotation.x = -w.spin;
-      });
-    }
+  }
+
+  /** Wheels from the physics: suspension travel, steering and spin. */
+  setWheels(wheels: readonly { local: Vector3; length: number; steer: number; spin: number }[]) {
+    wheels.forEach((w, i) => {
+      const wg = this.wheels[i];
+      wg.position.copy(w.local);
+      wg.position.y -= w.length;
+      wg.rotation.set(0, -w.steer, 0);
+      wg.children[0].rotation.x = -w.spin;
+    });
   }
 
   /** Static wheel placement (for the ghost car). */

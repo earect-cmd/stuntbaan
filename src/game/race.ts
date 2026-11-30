@@ -55,7 +55,6 @@ export type RaceEvent =
   | { type: 'respawn'; car: RaceCar }
   | { type: 'lap'; car: RaceCar; lapTime: number }
   | { type: 'finish'; car: RaceCar; time: number }
-  | { type: 'checkpoint'; car: RaceCar; index: number }
   | { type: 'land'; car: RaceCar; strength: number }
   | { type: 'go' };
 
@@ -197,6 +196,7 @@ export class Race {
       car.vehicle.update(dt, c);
     }
     this.phys.world.step();
+    for (const car of this.cars) car.vehicle.syncPose();
     for (const car of this.cars) {
       car.vehicle.afterStep(dt);
       this.checkCar(car, dt);
@@ -238,7 +238,6 @@ export class Race {
           car.failSeg = -1;
         }
         car.cpTimes[car.lap * n + seg] = this.time;
-        this.events.push({ type: 'checkpoint', car, index: car.lap * n + seg });
         if (seg === 0) {
           const lapTime = this.time - car.lapStart;
           car.lapTimes.push(lapTime);

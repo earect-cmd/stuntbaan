@@ -119,14 +119,15 @@ const SKEY = 'stuntbaan.settings';
 export function loadSettings(): Settings {
   try {
     const raw = localStorage.getItem(SKEY);
-    const s = raw ? { ...DEFAULTS, ...JSON.parse(raw) } : { ...DEFAULTS };
+    const saved = raw ? JSON.parse(raw) : null;
+    const s = saved ? { ...DEFAULTS, ...saved } : { ...DEFAULTS };
     if (!raw) {
       // first start: phones get the lighter quality
       const coarse = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
       if (coarse) s.quality = 'low';
     }
     // older saves had a difficulty level instead of a named opponent
-    if (s.opponent === undefined || (raw && !JSON.parse(raw).opponent && typeof s.difficulty === 'number')) s.opponent = ['clara', 'sam', 'rex'][s.difficulty ?? 1];
+    if (s.opponent === undefined || (saved && !saved.opponent && typeof s.difficulty === 'number')) s.opponent = ['clara', 'sam', 'rex'][s.difficulty ?? 1];
     return s;
   } catch {
     return { ...DEFAULTS };

@@ -33,7 +33,8 @@ export interface WheelState {
 }
 
 const _v = new Vector3();
-const _q = new Quaternion();
+/** Scratch objects for afterStep(). */
+const A = { exp: new Vector3(), dv: new Vector3(), inv: new Quaternion(), up: new Vector3() };
 /** Share of tyre grip the brakes may always use, also while cornering (ABS). */
 const BRAKE_SHARE = 0.65;
 /** Scratch objects reused every physics step. */
@@ -70,6 +71,11 @@ export class Vehicle {
   /** True while the chassis touches something with its roof. */
   roofContact = false;
   private appliedImpulse = new Vector3();
+  private readonly pos = new Vector3();
+  private readonly rot = new Quaternion();
+  private readonly vel = new Vector3();
+  /** wheels touching the ground after the last update() */
+  private contacts = 0;
   private velBefore = new Vector3();
   /** Collider handles that count as grass / off-road for the tyres (terrain, rocks, trees). */
   offroad = new Set<number>();
@@ -145,22 +151,32 @@ export class Vehicle {
         slip: 0,
       });
     }
+    this.syncPose();
   }
 
+  /**
+   * Pose after the last physics step. These are shared objects, refreshed by
+   * syncPose() (after every world step and on reset): read them, never modify.
+   */
   get position(): Vector3 {
-    const t = this.body.translation();
-    return new Vector3(t.x, t.y, t.z);
+    return this.pos;
   }
   get quaternion(): Quaternion {
-    const r = this.body.rotation();
-    return new Quaternion(r.x, r.y, r.z, r.w);
+    return this.rot;
   }
   get velocity(): Vector3 {
-    const v = this.body.linvel();
-    return new Vector3(v.x, v.y, v.z);
+    return this.vel;
   }
   get wheelsOnGround(): number {
-    return this.wheels.reduce((n, w) => n + (w.contact ? 1 : 0), 0);
+    return this.contacts;
+  }
+
+  /** Reads the body's pose from the physics engine (once per step). */
+  syncPose() {
+    const t = this.body.translation(), r = this.body.rotation(), v = this.body.linvel();
+    this.pos.set(t.x, t.y, t.z);
+    this.rot.set(r.x, r.y, r.z, r.w);
+    this.vel.set(v.x, v.y, v.z);
   }
 
   reset(pos: Vector3, rot: Quaternion) {
@@ -168,6 +184,8 @@ export class Vehicle {
     this.body.setRotation({ x: rot.x, y: rot.y, z: rot.z, w: rot.w }, true);
     this.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
     this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    this.syncPose();
+    this.contacts = 0;
     this.steer = 0;
     this.speed = 0;
     this.airTime = 0;
@@ -322,6 +340,7 @@ export class Vehicle {
       w.spin += (vLong / cfg.wheelRadius) * dt * (hb ? 0 : 1);
     }
     this.skid = skid / 4;
+    this.contacts = contacts;
 
     // ---- aerodynamics
     const vmag = lin.length();
@@ -372,21 +391,18 @@ export class Vehicle {
 
   /** Call after world.step() to detect collisions of the body. */
   afterStep(dt: number) {
-    const lv = this.body.linvel();
-    const expected = this.velBefore
-      .clone()
-      .addScaledVector(this.appliedImpulse, 1 / this.cfg.mass)
-      .add(_v.set(0, -GRAVITY * dt, 0));
+    this.syncPose();
+    const lv = this.vel;
+    const expected = A.exp.copy(this.velBefore).addScaledVector(this.appliedImpulse, 1 / this.cfg.mass).add(_v.set(0, -GRAVITY * dt, 0));
     // Collision impulse in the car's own frame: sideways scrapes along a
     // rail are tolerated much more than head-on hits or belly flops.
-    const dv = new Vector3(lv.x - expected.x, lv.y - expected.y, lv.z - expected.z).applyQuaternion(this.quaternion.invert());
+    const dv = A.dv.set(lv.x - expected.x, lv.y - expected.y, lv.z - expected.z).applyQuaternion(A.inv.copy(this.rot).invert());
     this.impact = Math.hypot(dv.x * 0.55, dv.y, dv.z);
     this.impactVec.copy(dv);
     // roof contact
     this.roofContact = false;
-    const q = this.quaternion;
-    const up = new Vector3(0, 1, 0).applyQuaternion(q);
-    const pos = this.position;
+    const up = A.up.set(0, 1, 0).applyQuaternion(this.rot);
+    const pos = this.pos;
     const self = this.collider;
     this.world.contactPairsWith(self, (other) => {
       // another car rubbing against our side is not landing on the roof
@@ -406,17 +422,6 @@ export class Vehicle {
   private addImpulse(imp: Vector3, at: Vector3) {
     this.body.applyImpulseAtPoint({ x: imp.x, y: imp.y, z: imp.z }, { x: at.x, y: at.y, z: at.z }, true);
     this.appliedImpulse.add(imp);
-  }
-
-  /** World transform of each wheel centre, for rendering. */
-  wheelTransforms(pos: Vector3, q: Quaternion) {
-    return this.wheels.map((w) => {
-      const p = w.local.clone();
-      p.y -= w.length;
-      p.applyQuaternion(q).add(pos);
-      _q.setFromAxisAngle(_v.set(0, 1, 0), -w.steer);
-      return { p, steer: w.steer, spin: w.spin };
-    });
   }
 
   dispose() {

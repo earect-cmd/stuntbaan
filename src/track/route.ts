@@ -1,5 +1,5 @@
 import { Vector3 } from 'three';
-import { DIRS, TILE } from '../core/constants';
+import { TILE } from '../core/constants';
 import { TrackData, piecesOf } from './types';
 import { Placement, canStack, cellKey, levelRange, occupancy, place } from './layout';
 import { LEVEL_H } from '../core/constants';
@@ -142,6 +142,8 @@ export interface RouteSample {
   p: Vector3;
   up: Vector3;
   t: Vector3;
+  /** sideways direction of the road (t x up), worked out once */
+  right: Vector3;
   /** Distance from the start line. */
   s: number;
   /** Index into the route (checkpoint index). */
@@ -210,6 +212,7 @@ export function buildRoute(v: Validation): Route {
         p,
         up,
         t: new Vector3(),
+        right: new Vector3(),
         s: 0,
         seg,
         rigid: pts[k].rigid || pts[k + 1].rigid,
@@ -277,6 +280,7 @@ export function buildRoute(v: Validation): Route {
   for (let i = 0; i < n; i++) {
     const a = samples[(i - 1 + n) % n].p, b = samples[(i + 1) % n].p;
     samples[i].t.copy(b).sub(a).normalize();
+    samples[i].right.copy(samples[i].t).cross(samples[i].up).normalize();
     samples[i].s = s;
     s += samples[i].p.distanceTo(samples[(i + 1) % n].p);
   }
@@ -361,4 +365,3 @@ export function segAt(route: Route, x: number, z: number, y = 0): number {
   return route.plToSeg[best];
 }
 
-export { DIRS };

@@ -1,6 +1,6 @@
 import type RAPIER_T from '@dimforge/rapier3d-compat';
-import { BufferGeometry, DodecahedronGeometry, Matrix4, Quaternion, Vector3 } from 'three';
-import { Part, TreeKind, buildingParts, partGeometry, treeParts } from '../track/themes';
+import { DodecahedronGeometry, Matrix4, Quaternion, Vector3 } from 'three';
+import { Part, TreeKind, buildingParts, partPositions, treeParts } from '../track/themes';
 import { GRAVITY, GROUP_SCENERY, GROUP_WORLD, PHYS_DT } from '../core/constants';
 import type { BuiltTrack } from '../track/builder';
 import { RAPIER } from './rapier';
@@ -75,33 +75,32 @@ export function sceneryMesh(built: BuiltTrack): { positions: Float32Array; indic
   const m = new Matrix4();
   const q = new Quaternion();
   const v = new Vector3();
-  const addGeo = (g: BufferGeometry) => {
-    const p = g.getAttribute('position');
-    for (let i = 0; i < p.count; i++) pos.push(p.getX(i), p.getY(i), p.getZ(i));
-    g.dispose();
-  };
+  const s = new Vector3();
   const yAxis = new Vector3(0, 1, 0);
   const solidTree = new Map<TreeKind, Part[]>();
   for (const t of built.scenery.trees) {
     if (!solidTree.has(t.kind)) solidTree.set(t.kind, treeParts(t.kind).filter((p) => p.solid !== false));
     q.setFromAxisAngle(yAxis, t.r);
-    m.compose(v.set(t.x, t.y - 0.2, t.z), q, new Vector3(t.s, t.h, t.s));
-    for (const part of solidTree.get(t.kind)!) addGeo(partGeometry(part, m));
+    m.compose(v.set(t.x, t.y - 0.2, t.z), q, s.set(t.s, t.h, t.s));
+    for (const part of solidTree.get(t.kind)!) partPositions(part, m, pos);
   }
   for (const b of built.scenery.buildings) {
     q.setFromAxisAngle(yAxis, b.r);
-    m.compose(v.set(b.x, b.y, b.z), q, new Vector3(1, 1, 1));
-    for (const part of buildingParts(b.kind)) if (part.solid !== false) addGeo(partGeometry(part, m));
+    m.compose(v.set(b.x, b.y, b.z), q, s.set(1, 1, 1));
+    for (const part of buildingParts(b.kind)) if (part.solid !== false) partPositions(part, m, pos);
   }
   const rock0 = new DodecahedronGeometry(1.3, 0);
-  const rock = rock0.index ? rock0.toNonIndexed() : rock0;
+  const rock = (rock0.index ? rock0.toNonIndexed() : rock0).getAttribute('position').array as Float32Array;
   const rAxis = new Vector3(0.3, 1, 0.2).normalize();
   for (const r of built.scenery.rocks) {
     q.setFromAxisAngle(rAxis, r.r);
-    m.compose(v.set(r.x, r.y, r.z), q, new Vector3(r.s, r.s * 0.7, r.s));
-    addGeo(rock.clone().applyMatrix4(m));
+    m.compose(v.set(r.x, r.y, r.z), q, s.set(r.s, r.s * 0.7, r.s));
+    for (let k = 0; k < rock.length; k += 3) {
+      v.set(rock[k], rock[k + 1], rock[k + 2]).applyMatrix4(m);
+      pos.push(v.x, v.y, v.z);
+    }
   }
-  rock.dispose();
+  rock0.dispose();
   const positions = new Float32Array(pos);
   const indices = new Uint32Array(pos.length / 3);
   for (let i = 0; i < indices.length; i++) indices[i] = i;

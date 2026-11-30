@@ -1,4 +1,4 @@
-import { BoxGeometry, BufferGeometry, ConeGeometry, CylinderGeometry, Euler, Float32BufferAttribute, IcosahedronGeometry, Matrix4 } from 'three';
+import { BoxGeometry, BufferGeometry, ConeGeometry, CylinderGeometry, Euler, Float32BufferAttribute, IcosahedronGeometry, Matrix4, Vector3 } from 'three';
 
 /**
  * Landscapes ("themes"): colours of the land, sky and water, which trees grow
@@ -155,8 +155,17 @@ export interface Part {
 
 const P = (geo: Part['geo'], x: number, y: number, z: number, sx: number, sy: number, sz: number, color: string, extra: Partial<Part> = {}): Part => ({ geo, x, y, z, sx, sy, sz, color, ...extra });
 
-/** Tree shapes (scaled per tree by s / h). */
+const treeCache = new Map<TreeKind, Part[]>();
+const buildingCache = new Map<BuildingKind, Part[]>();
+
+/** Tree shapes (scaled per tree by s / h). Shared arrays: do not modify. */
 export function treeParts(kind: TreeKind): Part[] {
+  let c = treeCache.get(kind);
+  if (!c) treeCache.set(kind, (c = makeTreeParts(kind)));
+  return c;
+}
+
+function makeTreeParts(kind: TreeKind): Part[] {
   switch (kind) {
     case 'snowpine':
       return [
@@ -188,8 +197,14 @@ export function treeParts(kind: TreeKind): Part[] {
   }
 }
 
-/** Building shapes (base at y = 0, front facing -z). */
+/** Building shapes (base at y = 0, front facing -z). Shared arrays: do not modify. */
 export function buildingParts(kind: BuildingKind): Part[] {
+  let c = buildingCache.get(kind);
+  if (!c) buildingCache.set(kind, (c = makeBuildingParts(kind)));
+  return c;
+}
+
+function makeBuildingParts(kind: BuildingKind): Part[] {
   switch (kind) {
     case 'barn':
       return [
@@ -264,10 +279,13 @@ export const BUILDING_RADIUS: Record<BuildingKind, number> = {
   barn: 7, farmhouse: 6, windmill: 6, haybales: 3, silo: 3, gasstation: 8, watertower: 4, shack: 4, mesa: 9, cabin: 5, snowman: 2,
 };
 
-/** Geometry of one part, transformed by `m` (an object's position, rotation and scale). */
-export function partGeometry(p: Part, m: Matrix4): BufferGeometry {
+/** Corner positions (non-indexed triangles) of each unit shape, built once. */
+const unitCache = new Map<Part['geo'], Float32Array>();
+function unitPositions(geo: Part['geo']): Float32Array {
+  let u = unitCache.get(geo);
+  if (u) return u;
   let g: BufferGeometry;
-  switch (p.geo) {
+  switch (geo) {
     case 'box':
       g = new BoxGeometry(1, 1, 1);
       break;
@@ -299,10 +317,38 @@ export function partGeometry(p: Part, m: Matrix4): BufferGeometry {
       break;
     }
   }
-  const mat = new Matrix4()
-    .makeTranslation(p.x, p.y, p.z)
-    .multiply(new Matrix4().makeRotationFromEuler(new Euler(p.rx ?? 0, 0, p.rz ?? 0)))
-    .multiply(new Matrix4().makeScale(p.sx, p.sy, p.sz));
-  const out = (g.index ? g.toNonIndexed() : g).applyMatrix4(new Matrix4().multiplyMatrices(m, mat));
-  return out;
+  const flat = g.index ? g.toNonIndexed() : g;
+  u = new Float32Array(flat.getAttribute('position').array);
+  g.dispose();
+  flat.dispose();
+  unitCache.set(geo, u);
+  return u;
+}
+
+/** A part's own placement (position, rotation, size), worked out once per part. */
+const partMatrix = new WeakMap<Part, Matrix4>();
+const _m = new Matrix4();
+const _v = new Vector3();
+
+/**
+ * Appends the triangle corners of one part, placed by `m` (an object's
+ * position, rotation and scale), to `out` as x, y, z, x, y, z, ...
+ * Returns the number of corners added.
+ */
+export function partPositions(p: Part, m: Matrix4, out: number[]): number {
+  const u = unitPositions(p.geo);
+  let mat = partMatrix.get(p);
+  if (!mat) {
+    mat = new Matrix4()
+      .makeTranslation(p.x, p.y, p.z)
+      .multiply(new Matrix4().makeRotationFromEuler(new Euler(p.rx ?? 0, 0, p.rz ?? 0)))
+      .multiply(new Matrix4().makeScale(p.sx, p.sy, p.sz));
+    partMatrix.set(p, mat);
+  }
+  _m.multiplyMatrices(m, mat);
+  for (let k = 0; k < u.length; k += 3) {
+    _v.set(u[k], u[k + 1], u[k + 2]).applyMatrix4(_m);
+    out.push(Math.fround(_v.x), Math.fround(_v.y), Math.fround(_v.z));
+  }
+  return u.length / 3;
 }

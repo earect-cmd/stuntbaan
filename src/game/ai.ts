@@ -25,7 +25,7 @@ export function speedProfile(route: Route, grip: number, factor: number, brakeA 
     t1.normalize();
     t2.normalize();
     const dT = t2.sub(t1).divideScalar(Math.max(0.1, ds));
-    const right = b.t.clone().cross(b.up).normalize();
+    const right = b.right;
     // Cornering limit, also on banked road: the sideways force needed
     // (v^2 * sideways curvature + the slope's pull) must stay within the
     // tyre grip times the normal force (gravity + the curve pressing the car
@@ -96,7 +96,7 @@ export function cornerLine(route: Route, cut: number): Float32Array {
     const t1 = b.p.clone().sub(a.p), t2 = c.p.clone().sub(b.p);
     const ds = (t1.length() + t2.length()) / 2;
     const dT = t2.normalize().sub(t1.normalize()).divideScalar(Math.max(0.1, ds));
-    const right = b.t.clone().cross(b.up).normalize();
+    const right = b.right;
     const sk = dT.dot(right);
     raw[i] = Math.sign(sk) * cut * 3.2 * Math.min(1, Math.abs(sk) * 16);
   }
@@ -117,6 +117,10 @@ export function cornerLine(route: Route, cut: number): Float32Array {
   for (let i = 0; i < n; i++) off[i] *= Math.min(1, dist[i] / 15);
   return off;
 }
+
+/** Scratch objects (the AI runs every physics step: no allocations). */
+const D = { inv: new Quaternion(), rel: new Vector3(), tmp: new Vector3(), local: new Vector3(), fwd: new Vector3() };
+const L = { a: new Vector3(), b: new Vector3(), fwd: new Vector3() };
 
 export class AIDriver {
   idx = 0;
@@ -169,17 +173,17 @@ export class AIDriver {
       d += S[j].p.distanceTo(S[nj].p);
       j = nj;
     }
+    const inv = D.inv.copy(q).invert();
     // ---- traffic: a car close ahead on our line? move over to pass it
     let follow = Infinity;
     let dodge = 0;
     if (others.length && !rigid) {
       const myVel = car.velocity;
-      const invQ = q.clone().invert();
       for (const o of others) {
-        const rel = o.pos.clone().sub(pos).applyQuaternion(invQ); // x right, z backwards
+        const rel = D.rel.copy(o.pos).sub(pos).applyQuaternion(inv); // x right, z backwards
         const ahead = -rel.z;
         if (ahead < 1 || ahead > 28 || Math.abs(rel.y) > 3) continue;
-        const closing = myVel.clone().sub(o.vel).dot(S[this.idx].t);
+        const closing = D.tmp.copy(myVel).sub(o.vel).dot(S[this.idx].t);
         if (Math.abs(rel.x) < 2.4 && (closing > 0.5 || ahead < 7)) {
           // pass on the side with more room (away from where the other car is)
           dodge = rel.x > 0 ? -1 : 1;
@@ -190,16 +194,14 @@ export class AIDriver {
     const dodgeWant = dodge * 3.1;
     this.avoid += (dodgeWant - this.avoid) * Math.min(1, dt * (dodge ? 2.5 : 0.8));
     const lineHere = Math.max(-3.4, Math.min(3.4, this.line[j] + this.avoid));
-    const target = S[j].p.clone().addScaledVector(S[j].t.clone().cross(S[j].up).normalize(), lineHere);
-    const inv = q.clone().invert();
-    const local = target.clone().sub(pos).applyQuaternion(inv);
+    const local = D.local.copy(S[j].p).addScaledVector(S[j].right, lineHere).sub(pos).applyQuaternion(inv);
     const dist2 = Math.max(1, local.x * local.x + local.z * local.z);
     const angle = Math.atan((2 * car.cfg.wheelBase * local.x) / dist2);
     const steerMax = car.cfg.steerMax / (1 + absV / 16);
     // plus a correction for the sideways distance to the line
     const here = S[this.idx];
-    const rightV = here.t.clone().cross(here.up).normalize();
-    const lat = pos.clone().sub(here.p).dot(rightV) - Math.max(-3.4, Math.min(3.4, this.line[this.idx] + this.avoid));
+    const rightV = here.right;
+    const lat = D.tmp.copy(pos).sub(here.p).dot(rightV) - Math.max(-3.4, Math.min(3.4, this.line[this.idx] + this.avoid));
     let steer: number;
     if (!rigid && !tight) {
       const corr = -Math.atan((0.6 * lat) / (absV + 4));
@@ -215,7 +217,8 @@ export class AIDriver {
       this.noise += (-this.noise * 1.5 + (this.rng() * 2 - 1) * 9) * dt;
       if (!rigid) steer = Math.max(-1, Math.min(1, steer + this.noise * wob * 0.09));
     }
-    if (car.wheelsOnGround === 0) steer = 0;
+    const grounded = car.wheelsOnGround > 0;
+    if (!grounded) steer = 0;
 
     // ---- speed: look a little ahead so braking starts in time
     const aheadIdx = (this.idx + Math.round(Math.max(2, absV * 0.25) / 1.5)) % n;
@@ -232,7 +235,7 @@ export class AIDriver {
     if (err > 0) throttle = Math.min(1, 0.25 + err * 0.35);
     else if (err < -0.8) brake = Math.min(1, -err * 0.25);
     else throttle = 0.15;
-    if (car.wheelsOnGround === 0) {
+    if (!grounded) {
       throttle = 0;
       brake = 0;
     }
@@ -242,7 +245,7 @@ export class AIDriver {
     else this.stuckTime = 0;
     if (this.stuckTime > 3) this.wantsReset = true;
     // lost: far from the line, or driving the wrong way
-    const fwd = new Vector3(0, 0, -1).applyQuaternion(q);
+    const fwd = D.fwd.set(0, 0, -1).applyQuaternion(q);
     const flatOff = Math.hypot(pos.x - here.p.x, pos.z - here.p.z);
     if ((flatOff > 12 && !here.air) || (fwd.dot(here.t) < -0.2 && absV > 2)) this.lostTime += dt;
     else this.lostTime = 0;
@@ -263,13 +266,13 @@ export function laneAssist(route: Route, idx: number, car: Vehicle): number {
   const pos = car.position;
   const q = car.quaternion;
   const absV = Math.abs(car.speed);
-  const rightV = here.t.clone().cross(here.up).normalize();
-  const lat = pos.clone().sub(here.p).dot(rightV);
+  const rightV = here.right;
+  const lat = L.a.copy(pos).sub(here.p).dot(rightV);
   const a2 = S[(idx + 3) % n], b2 = S[(idx + 5) % n];
   const ds = Math.max(0.5, a2.p.distanceTo(b2.p));
-  const kap = b2.t.clone().sub(a2.t).divideScalar(ds).dot(rightV);
-  const fwdV = new Vector3(0, 0, -1).applyQuaternion(q);
-  const he = Math.atan2(fwdV.clone().cross(here.t).dot(here.up), fwdV.dot(here.t));
+  const kap = L.b.copy(b2.t).sub(a2.t).divideScalar(ds).dot(rightV);
+  const fwdV = L.fwd.set(0, 0, -1).applyQuaternion(q);
+  const he = Math.atan2(L.a.copy(fwdV).cross(here.t).dot(here.up), fwdV.dot(here.t));
   const delta = Math.atan(car.cfg.wheelBase * kap) - he * 1.0 - Math.atan((3 * lat) / (absV + 2));
   const steerMax = car.cfg.steerMax / (1 + absV / 16);
   return Math.max(-1, Math.min(1, delta / steerMax));

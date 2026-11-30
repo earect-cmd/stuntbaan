@@ -31,9 +31,8 @@ class App implements AppContext {
   private editorRoot: HTMLElement;
   private orbit = { center: new Vector3(450, 0, 450), radius: 330, angle: 0 };
   private last = performance.now();
-  private lastResult: RaceResult | null = null;
 
-  constructor(private root: HTMLElement) {
+  constructor(root: HTMLElement) {
     this.settings = loadSettings();
     const canvas = h('canvas', { class: 'game' });
     this.ui = h('div', { class: 'layer' });
@@ -87,11 +86,14 @@ class App implements AppContext {
     }
   }
 
-  private showBackdrop(track: TrackData) {
-    const built = buildTrack(track);
-    this.renderer.clearWorld();
-    this.renderer.setTheme(getTheme(track.theme));
-    this.renderer.world.add(buildTrackVisuals(built, this.renderer.quality));
+  private showBackdrop(track: TrackData, built = buildTrack(track)) {
+    // coming back from a race on this circuit: its landscape is already there
+    if (this.renderer.world.userData.track !== track) {
+      this.renderer.clearWorld();
+      this.renderer.setTheme(getTheme(track.theme));
+      this.renderer.world.add(buildTrackVisuals(built, this.renderer.quality));
+      this.renderer.world.userData.track = track;
+    }
     const pl = built.validation.placements;
     if (pl.length) {
       let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
@@ -202,7 +204,6 @@ class App implements AppContext {
 
   private showResults(r: RaceResult) {
     const s = this.session!;
-    this.lastResult = r;
     resultsScreen(
       this.ui,
       r,
@@ -225,7 +226,7 @@ class App implements AppContext {
       this.toEditor(s.setup.track);
       return;
     }
-    if (s) this.showBackdrop(s.setup.track);
+    if (s) this.showBackdrop(s.setup.track, s.built);
     this.toMenu();
   }
 
