@@ -95,6 +95,7 @@ export class Race {
       const { pos, rot } = this.spawnPose(this.route.segStart[0] + 6, s.side * 2.6, s.cfg);
       const vehicle = new Vehicle(this.phys.world, s.cfg, pos, rot);
       vehicle.offroad = this.phys.offroad;
+      vehicle.surfaceOf = this.phys.surfaceOf;
       const car: RaceCar = {
         kind: s.kind,
         vehicle,
@@ -120,7 +121,7 @@ export class Race {
         prevQuat: rot.clone(),
       };
       if (s.kind === 'ai') {
-        car.ai = new AIDriver(this.route, opts.ai as DriverProfile | string | number, s.cfg.grip, hashString(built.track.id));
+        car.ai = new AIDriver(this.route, opts.ai as DriverProfile | string | number, s.cfg.grip, hashString(built.track.id), s.cfg.looseGrip ?? 1);
         car.ai.resetTo(car.sampleIdx);
       }
       this.cars.push(car);
@@ -189,7 +190,10 @@ export class Race {
           c = { ...c, steer: Math.max(-1, Math.min(1, steer)) };
         }
       }
-      else if (car.ai) c = car.ai.drive(car.vehicle, dt);
+      else if (car.ai) {
+        const others = this.cars.filter((o) => o !== car && !o.crashed).map((o) => ({ pos: o.vehicle.position, vel: o.vehicle.velocity }));
+        c = car.ai.drive(car.vehicle, dt, others);
+      }
       car.vehicle.update(dt, c);
     }
     this.phys.world.step();
@@ -311,17 +315,16 @@ export class Race {
     const R = this.route;
     const n = R.entries.length;
     const defOf = (seg: number) => R.placements[R.entries[seg].pl].def;
-    // AI stuck at the same stunt again and again (too little run-up on this
-    // circuit for its car): put it on the far side so the race goes on
+    // AI stuck at the same spot again and again (too little run-up for a
+    // jump, too slippery for its car...): put it past it so the race goes on
     if (car.kind === 'ai' && car.fails >= 3) {
+      // the next safe, ordinary piece after the trouble spot (a stunt, its
+      // landing, or any piece this car keeps failing on, e.g. on ice)
       let s2 = car.cp;
-      // the crash may be on the stunt itself or just after it (a short landing)
-      let seenStunt = [0, 1, 2].some((b) => this.isStunt((car.cp - b + n) % n));
       for (let k = 1; k < Math.min(n, 8); k++) {
         const seg = (car.cp + k) % n;
         if (seg === 0) break; // never skip the finish line
-        if (this.isStunt(seg)) seenStunt = true;
-        else if (seenStunt && defOf(seg).safe) {
+        if (!this.isStunt(seg) && defOf(seg).safe) {
           s2 = seg;
           break;
         }
@@ -362,7 +365,16 @@ export class Race {
     const R = this.route;
     car.cp = seg;
     const idx = R.segStart[seg] + 2;
-    const { pos, rot } = this.spawnPose(idx, 0, car.vehicle.cfg);
+    // never drop a car on top of another one: move over if the spot is taken
+    let lateral = 0;
+    for (const side of [0, 2.6, -2.6]) {
+      const p = this.spawnPose(idx, side, car.vehicle.cfg).pos;
+      if (this.cars.every((o) => o === car || o.vehicle.position.distanceTo(p) > 2.4)) {
+        lateral = side;
+        break;
+      }
+    }
+    const { pos, rot } = this.spawnPose(idx, lateral, car.vehicle.cfg);
     car.vehicle.reset(pos, rot);
     car.prevPos.copy(pos);
     car.prevQuat.copy(rot);

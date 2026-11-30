@@ -18,12 +18,15 @@ import {
   WebGLRenderer,
 } from 'three';
 
+import type { ThemeDef } from '../track/themes';
+
 export type Quality = 'low' | 'high';
 
 export const SKY = {
   zenith: new Color('#6fb2e8'),
   horizon: new Color('#dcebf2'),
   ground: new Color('#cfe5c0'),
+  glow: new Color('#fbe0cf'),
 };
 
 /** Renderer, scene, lights and sky. Track and cars are added by others. */
@@ -114,6 +117,20 @@ export class GameRenderer {
     this.renderer.render(this.scene, this.camera);
   }
 
+  /** Sky, fog and light colours of a landscape. */
+  setTheme(th: ThemeDef) {
+    SKY.zenith.set(th.sky.zenith);
+    SKY.horizon.set(th.sky.horizon);
+    SKY.ground.set(th.sky.ground);
+    SKY.glow.set(th.sky.glow);
+    (this.scene.fog as Fog).color.copy(SKY.horizon);
+    (this.scene.background as Color).copy(SKY.horizon);
+    paintSky(this.sky);
+    this.hemi.color.set(th.hemiSky);
+    this.hemi.groundColor.set(th.hemiGround);
+    this.sun.color.set(th.sun);
+  }
+
   clearWorld() {
     for (const c of [...this.world.children]) {
       this.world.remove(c);
@@ -130,21 +147,26 @@ export class GameRenderer {
 
 function makeSky(): Mesh {
   const g = new SphereGeometry(3000, 24, 14);
+  g.setAttribute('color', new BufferAttribute(new Float32Array(g.getAttribute('position').count * 3), 3));
+  const m = new Mesh(g, new MeshBasicMaterial({ vertexColors: true, side: BackSide, fog: false, depthWrite: false }));
+  m.renderOrder = -1;
+  m.frustumCulled = false;
+  paintSky(m);
+  return m;
+}
+
+/** Vertex colours of the sky dome from the current SKY colours. */
+function paintSky(m: Mesh) {
+  const g = m.geometry;
   const pos = g.getAttribute('position');
-  const cols = new Float32Array(pos.count * 3);
+  const col = g.getAttribute('color') as BufferAttribute;
   const c = new Color();
   for (let i = 0; i < pos.count; i++) {
     const y = pos.getY(i) / 3000;
     if (y > 0) c.copy(SKY.horizon).lerp(SKY.zenith, Math.pow(Math.min(1, y * 2.2), 0.6));
-    if (y > -0.02 && y < 0.12) c.lerp(new Color('#fbe0cf'), 0.45 * (1 - Math.abs(y - 0.03) / 0.09));
+    if (y > -0.02 && y < 0.12) c.lerp(SKY.glow, 0.45 * (1 - Math.abs(y - 0.03) / 0.09));
     else c.copy(SKY.horizon).lerp(SKY.ground, Math.min(1, -y * 3));
-    cols[i * 3] = c.r;
-    cols[i * 3 + 1] = c.g;
-    cols[i * 3 + 2] = c.b;
+    col.setXYZ(i, c.r, c.g, c.b);
   }
-  g.setAttribute('color', new BufferAttribute(cols, 3));
-  const m = new Mesh(g, new MeshBasicMaterial({ vertexColors: true, side: BackSide, fog: false, depthWrite: false }));
-  m.renderOrder = -1;
-  m.frustumCulled = false;
-  return m;
+  col.needsUpdate = true;
 }

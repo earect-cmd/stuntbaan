@@ -7,12 +7,14 @@ import { getBest, getGhost, saveBest, saveGhost } from '../storage/db';
 import type { TrackData } from '../track/types';
 import { BuiltTrack, buildTrack } from '../track/builder';
 import { buildTrackVisuals } from '../render/trackMesh';
+import { getTheme } from '../track/themes';
 import { CarModel } from '../render/carMesh';
 import { CameraRig } from '../render/cameras';
 import { Race, RaceCar } from './race';
 import { GhostData, GhostPlayer, GhostRecorder } from './ghost';
 import { trackSample } from './ai';
 import { getDriver } from './drivers';
+import { portraitURL } from '../ui/portrait';
 import { getCar, CarConfig } from './cars';
 import { segAt } from '../track/route';
 import { Hud } from '../ui/hud';
@@ -117,6 +119,7 @@ export class RaceSession {
     this.player = this.race.player!;
     this.race.assist = settings.assist !== false;
     renderer.clearWorld();
+    renderer.setTheme(getTheme(this.setup.track.theme));
     renderer.world.add(buildTrackVisuals(this.built, renderer.quality));
     const shadows = renderer.quality === 'high';
     for (const car of this.race.cars) {
@@ -143,6 +146,7 @@ export class RaceSession {
     this.hud = new Hud(this.app.ui, {
       laps: this.race.laps,
       opponents: [this.setup.ai !== null ? this.oppName : null, this.ghostPlayer ? 'Ghost' : null].filter(Boolean) as string[],
+      portraits: this.setup.ai !== null ? { [this.oppName]: portraitURL(getDriver(this.setup.ai), 64) } : undefined,
       onCamera: () => this.cycleCamera(),
       onPause: () => this.pause(),
       onSound: () => this.toggleSound(),

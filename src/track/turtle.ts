@@ -1,6 +1,6 @@
 import { DIRS, TILE } from '../core/constants';
 import { Placement, canStack, place } from './layout';
-import { getPiece } from './pieces';
+import { getPiece, surfaceAllowed } from './pieces';
 import { TrackData, flatTerrain, setTerrainLevel } from './types';
 
 /**
@@ -13,6 +13,8 @@ export class TrackTurtle {
   j: number;
   dir: number;
   h = 0;
+  /** road surface for the pieces added next (where allowed) */
+  surf = 0;
   pieces: TrackData['pieces'] = [];
   private startState: [number, number, number] | null = null;
   /** cell -> piece there (a crossing may add a second, raised piece) */
@@ -66,7 +68,7 @@ export class TrackTurtle {
       if (prev && !canStack(prev, pl)) throw new Error(`${id} overlaps at ${k}`);
       this.used.set(k, pl);
     }
-    this.pieces.push([id, c.i0, c.j0, c.r, c.e]);
+    this.pieces.push(this.surf && surfaceAllowed(def) ? [id, c.i0, c.j0, c.r, c.e, this.surf] : [id, c.i0, c.j0, c.r, c.e]);
     this.i = c.ni;
     this.j = c.nj;
     this.dir = c.ndir;
@@ -147,6 +149,12 @@ export class TrackTurtle {
   down(pillars = false): this {
     return this.add(pillars ? 'ramp' : 'slope', { reverse: true });
   }
+  /** Road surface for what follows: 0 asphalt, 1 dirt, 2 ice. */
+  surface(s: number): this {
+    this.surf = s;
+    return this;
+  }
+
   /** Ramp, `gaps` gap tiles, landing ramp. */
   jump(kind: 'gapw' | 'gapc' = 'gapw', gaps = 1): this {
     this.add('kicker');
@@ -154,7 +162,7 @@ export class TrackTurtle {
     return this.add('kicker', { reverse: true });
   }
 
-  toTrack(meta: { id: string; name: string; laps?: number; difficulty?: number; hills?: [number, number, number][] }): TrackData {
+  toTrack(meta: { id: string; name: string; laps?: number; difficulty?: number; hills?: [number, number, number][]; theme?: string }): TrackData {
     const t: TrackData = {
       v: 1,
       id: meta.id,
@@ -165,6 +173,7 @@ export class TrackTurtle {
       terrain: flatTerrain(this.size),
       builtin: true,
       difficulty: meta.difficulty,
+      theme: meta.theme,
     };
     for (const [ci, cj, lv] of meta.hills ?? []) setTerrainLevel(t, ci, cj, lv);
     return t;

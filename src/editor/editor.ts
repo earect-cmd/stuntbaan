@@ -1,7 +1,10 @@
 import './editor.css';
+import { toast } from '../ui/dom';
 import { canStack, place, sharesEdge } from '../track/layout';
 import { rotatedSize } from '../track/layout';
-import { PALETTE_ORDER, PIECES, getPiece } from '../track/pieces';
+import { PALETTE_ORDER, PIECES, getPiece, surfaceAllowed } from '../track/pieces';
+import { SURFACE_COLORS, SURFACE_NAMES } from '../core/surfaces';
+import { THEMES, THEME_ORDER } from '../track/themes';
 import { Validation, validate } from '../track/route';
 import { BUILTIN_TRACKS } from '../track/tracks/index';
 import { TrackData, flatTerrain, newTrackId, setTerrainLevel, terrainLevel } from '../track/types';
@@ -131,7 +134,9 @@ export function placePiece(track: TrackData, id: string, ci: number, cj: number,
   });
   const crossing = under.filter((k) => !same.includes(k));
   const e0 = same.length ? track.pieces[same[0]][4] : 0;
-  track.pieces.push([id, i0, j0, rr, e0]);
+  // a replaced piece's road surface carries over (dirt stays dirt)
+  const s0 = same.length ? (track.pieces[same[0]][5] ?? 0) : 0;
+  track.pieces.push(s0 && surfaceAllowed(getPiece(id)) ? [id, i0, j0, rr, e0, s0] : [id, i0, j0, rr, e0]);
   let idx = track.pieces.length - 1;
   const linked = autoElevate(track, idx);
   if (!linked && crossing.length && !same.length) {
@@ -160,6 +165,21 @@ export function rotatePiece(track: TrackData, idx: number): number {
   p[3] = r;
   autoElevate(track, idx);
   return removeUnstackable(track, idx, under);
+}
+
+/**
+ * Paints the road surface (0 asphalt, 1 dirt, 2 ice) of the piece at (i, j).
+ * Returns false when there is no piece or it is a stunt (those stay asphalt).
+ */
+export function paintPiece(track: TrackData, i: number, j: number, surface: number): boolean {
+  const k = pieceIndexAt(track, i, j);
+  if (k < 0) return false;
+  const p = track.pieces[k];
+  if (!surfaceAllowed(getPiece(p[0]))) return false;
+  if ((p[5] ?? 0) === surface) return false;
+  if (surface === 0) p.length = 5;
+  else p[5] = surface;
+  return true;
 }
 
 /** Removes the piece covering (i, j). */
@@ -226,7 +246,7 @@ export function copyTrack(t: TrackData, name?: string): TrackData {
 
 // ============================================================ UI
 
-type Tool = 'place' | 'erase' | 'raise' | 'lower' | 'pan';
+type Tool = 'place' | 'erase' | 'raise' | 'lower' | 'paint' | 'pan';
 
 const h = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] => {
   const el = document.createElement(tag);
@@ -257,6 +277,7 @@ export function openEditor(root: HTMLElement, host: EditorHost, initial?: TrackD
   }
   let dirty = !inDb;
   let tool: Tool = 'place';
+  let paint = 1;
   let selected = 'straight';
   let rot = 0;
   let lastPlaced = -1;
@@ -299,6 +320,7 @@ export function openEditor(root: HTMLElement, host: EditorHost, initial?: TrackD
     ['erase', '&#128465;', 'Delete (Del)'],
     ['raise', '&#9650;', 'Raise terrain / piece height (+)'],
     ['lower', '&#9660;', 'Lower terrain / piece height (-)'],
+    ['paint', '&#127912;', 'Road surface: asphalt, dirt or ice'],
     ['pan', '&#9995;', 'Move the map'],
   ];
   const toolBtns = new Map<string, HTMLButtonElement>();
@@ -324,7 +346,18 @@ export function openEditor(root: HTMLElement, host: EditorHost, initial?: TrackD
     palBtns.set(id, item);
     pal.appendChild(item);
   }
-  side.append(tools, pal);
+  // surface choice, shown while the paint tool is active
+  const paintRow = h('div', 'ed-paint');
+  const paintBtns: HTMLButtonElement[] = [];
+  SURFACE_NAMES.forEach((name, s) => {
+    const b = button(`<span class="swatch" style="background:${SURFACE_COLORS[s].map}"></span>${name}`, 'small', () => {
+      paint = s;
+      refreshUI();
+    });
+    paintBtns.push(b);
+    paintRow.appendChild(b);
+  });
+  side.append(tools, paintRow, pal);
   root.appendChild(el);
 
   // ------------------------------------------------ view
@@ -385,7 +418,7 @@ export function openEditor(root: HTMLElement, host: EditorHost, initial?: TrackD
       ctx.setLineDash([6, 4]);
       ctx.strokeRect(view.ox + i0 * view.scale, view.oy + j0 * view.scale, rw * view.scale, rl * view.scale);
       ctx.setLineDash([]);
-    } else if (hover && (tool === 'erase' || tool === 'raise' || tool === 'lower')) {
+    } else if (hover && (tool === 'erase' || tool === 'raise' || tool === 'lower' || tool === 'paint')) {
       const k = pieceIndexAt(track, hover[0], hover[1]);
       const cells = k >= 0 ? pieceCells(track, k) : [hover];
       ctx.strokeStyle = tool === 'erase' ? '#e5566d' : '#2d3047';
@@ -407,6 +440,8 @@ export function openEditor(root: HTMLElement, host: EditorHost, initial?: TrackD
     testBtn.disabled = nErr > 0;
     for (const [t, b] of toolBtns) b.classList.toggle('selected', t === tool);
     for (const [id, b] of palBtns) b.classList.toggle('on', id === selected && tool === 'place');
+    paintRow.style.display = tool === 'paint' ? 'flex' : 'none';
+    paintBtns.forEach((b, s) => b.classList.toggle('selected', s === paint));
     const def = PIECES[selected];
     hintBar.textContent =
       tool === 'place'
@@ -415,6 +450,8 @@ export function openEditor(root: HTMLElement, host: EditorHost, initial?: TrackD
           ? 'Tap a piece to remove it.'
           : tool === 'raise' || tool === 'lower'
             ? 'Tap empty land to make hills (or a lake), tap a piece to change its height level.'
+            : tool === 'paint'
+              ? `Tap a road piece to make it ${SURFACE_NAMES[paint].toLowerCase()}. Dirt and ice have less grip; stunts stay asphalt.`
             : 'Drag to move the map, pinch or scroll to zoom.';
     renderIssues();
     requestDraw();
@@ -505,6 +542,11 @@ export function openEditor(root: HTMLElement, host: EditorHost, initial?: TrackD
     } else if (tool === 'erase') commit(() => erasePiece(track, i, j));
     else if (tool === 'raise') commit(() => raiseAt(track, i, j, 1) !== null);
     else if (tool === 'lower') commit(() => raiseAt(track, i, j, -1) !== null);
+    else if (tool === 'paint') {
+      const k = pieceIndexAt(track, i, j);
+      if (k >= 0 && !surfaceAllowed(getPiece(track.pieces[k][0]))) toast('Stunts, jumps and the start stay asphalt');
+      else commit(() => paintPiece(track, i, j, paint));
+    }
   }
 
   // ------------------------------------------------ pointer input
@@ -766,6 +808,20 @@ export function openEditor(root: HTMLElement, host: EditorHost, initial?: TrackD
     }
     lapRow.appendChild(seg);
     p.appendChild(lapRow);
+
+    const themeRow = h('div', 'setting');
+    themeRow.appendChild(h('label', '', 'Landscape'));
+    const tseg = h('div', 'seg');
+    for (const id of THEME_ORDER) {
+      const b = h('button', (track.theme ?? 'meadow') === id ? 'on' : '', THEMES[id].name);
+      b.addEventListener('click', () => {
+        commit(() => void (track.theme = id === 'meadow' ? undefined : id));
+        tseg.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+      });
+      tseg.appendChild(b);
+    }
+    themeRow.appendChild(tseg);
+    p.appendChild(themeRow);
 
     const r1 = h('div', 'row ed-file-actions');
     r1.append(

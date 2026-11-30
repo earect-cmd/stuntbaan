@@ -27,10 +27,24 @@ function figure8(): TrackData {
   return t.toTrack({ id: 'figure8', name: 'Figure Eight', laps: 2, difficulty: 2 });
 }
 
+function desert(): TrackData {
+  const t = new TrackTurtle(5, 22, 0);
+  t.add('start').s(2).surface(1).s(2).surface(0).add('bank', { turn: 'R' }).surface(1).s(1).add('tunnel').surface(0).s(2).jump('gapc').s(1).R();
+  t.surface(1).add('halfpipe').s(1).surface(0).add('chicane').R().close();
+  return t.toTrack({ id: 'dust', name: 'Dust Devil', laps: 2, difficulty: 3, theme: 'desert' });
+}
+
+function winter(): TrackData {
+  const t = new TrackTurtle(5, 23, 0);
+  t.add('start').s(1).surface(2).s(2).surface(0).add('bank', { turn: 'R' }).s(1).add('tunnel').s(2).add('loop').s(2);
+  t.surface(2).R(true).s(1).add('halfpipe').surface(0).s(1).R().close();
+  return t.toTrack({ id: 'frozen', name: 'Frozen Pass', laps: 2, difficulty: 4, theme: 'winter' });
+}
+
 function canyon(): TrackData {
   const t = new TrackTurtle(5, 22, 0);
   t.add('start').s(3).jump('gapw').s(1).R(true).s(3).R().s(2).jump('gapc').s(2).R(true).close();
-  return t.toTrack({ id: 'canyon', name: 'Splash Canyon', laps: 2, difficulty: 3 });
+  return t.toTrack({ id: 'canyon', name: 'Splash Canyon', laps: 2, difficulty: 3, theme: 'desert' });
 }
 
 function lake(): TrackData {
@@ -42,7 +56,7 @@ function lake(): TrackData {
 function twister(): TrackData {
   const t = new TrackTurtle(5, 23, 0);
   t.add('start').s(3).add('cork').s(2).R().s(3).add('loop').s(3).R().s(1).up().s(1).down().s(2).R().close();
-  return t.toTrack({ id: 'twister', name: 'Twister', laps: 2, difficulty: 4 });
+  return t.toTrack({ id: 'twister', name: 'Twister', laps: 2, difficulty: 4, theme: 'autumn' });
 }
 
 function grand(): TrackData {
@@ -51,4 +65,4 @@ function grand(): TrackData {
   return t.toTrack({ id: 'grand', name: 'Grand Stunt Tour', laps: 1, difficulty: 5 });
 }
 
-export const BUILTIN_TRACKS: TrackData[] = [meadow(), hills(), figure8(), canyon(), lake(), twister(), grand()];
+export const BUILTIN_TRACKS: TrackData[] = [meadow(), hills(), figure8(), canyon(), desert(), lake(), winter(), twister(), grand()];

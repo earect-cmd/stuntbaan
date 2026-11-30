@@ -21,11 +21,8 @@ import type { BuiltTrack, Terrain } from '../track/builder';
 import { cellKey } from '../track/layout';
 import type { MeshData } from '../track/mesh';
 import type { Quality } from './scene';
+import { ThemeDef, buildingParts, getTheme, partGeometry, treeParts, Part, TreeKind } from '../track/themes';
 
-const GRASS = [new Color('#94d184'), new Color('#86c878'), new Color('#a3d98e'), new Color('#7fc076')];
-const SAND = new Color('#f3e1b8');
-const ROCK = new Color('#c7bfb4');
-const DIRT = new Color('#b9a58e');
 const DEEP = new Color('#8f7f72');
 
 export function meshFromData(md: MeshData, material: MeshLambertMaterial | MeshPhongMaterial): Mesh {
@@ -38,7 +35,9 @@ export function meshFromData(md: MeshData, material: MeshLambertMaterial | MeshP
   return new Mesh(g, material);
 }
 
-function terrainMesh(t: Terrain, seed: number): Mesh {
+function terrainMesh(t: Terrain, seed: number, th: ThemeDef): Mesh {
+  const GRASS = th.grass.map((c) => new Color(c));
+  const SAND = new Color(th.shore), ROCK = new Color(th.rock), DIRT = new Color(th.bed), HIGH = new Color(th.high);
   const n = t.nv;
   const pos = new Float32Array(n * n * 3);
   const col = new Float32Array(n * n * 3);
@@ -58,7 +57,7 @@ function terrainMesh(t: Terrain, seed: number): Mesh {
       const slope = Math.hypot(hx, hz) / (2 * t.step);
       const nn = noise(x / 40, z / 40);
       c.copy(GRASS[Math.floor((nn * 0.5 + 0.5) * 3.99)]);
-      if (y > 12) c.lerp(new Color('#d7ecc4'), Math.min(1, (y - 12) / 20));
+      if (y > 12) c.lerp(HIGH, Math.min(1, (y - 12) / 20));
       if (slope > 0.75) c.lerp(ROCK, Math.min(1, (slope - 0.75) * 2));
       if (y < WATER_Y + 1.2) c.lerp(SAND, Math.min(1, (WATER_Y + 1.2 - y) / 1.2));
       if (y < WATER_Y - 1) c.copy(DIRT);
@@ -92,7 +91,8 @@ function terrainMesh(t: Terrain, seed: number): Mesh {
 }
 
 /** Far hills around the play area (visual only). */
-function farLand(t: Terrain, seed: number, quality: Quality): Mesh {
+function farLand(t: Terrain, seed: number, quality: Quality, th: ThemeDef): Mesh {
+  const base = new Color(th.far), fade = new Color(th.farFade), peak = new Color(th.peak);
   const span = (t.nv - 1) * t.step;
   const cx = t.origin + span / 2, cz = cx;
   const R = 2600;
@@ -114,8 +114,8 @@ function farLand(t: Terrain, seed: number, quality: Quality): Mesh {
         y = 18 + d * 0.06 + (noise(x / 380, z / 380) * 0.5 + 0.5) * 120 * k + noise(x / 90, z / 90) * 10 * k;
       }
       pos.push(x, y, z);
-      c.copy(GRASS[1]).lerp(new Color('#cde3d0'), Math.min(1, Math.max(0, d) / 1600));
-      if (y > 110) c.lerp(new Color('#f4f1ee'), Math.min(1, (y - 110) / 40));
+      c.copy(base).lerp(fade, Math.min(1, Math.max(0, d) / 1600));
+      if (y > 110) c.lerp(peak, Math.min(1, (y - 110) / 40));
       col.push(c.r, c.g, c.b);
     }
   }
@@ -137,7 +137,7 @@ function farLand(t: Terrain, seed: number, quality: Quality): Mesh {
   return new Mesh(g, new MeshLambertMaterial({ vertexColors: true, flatShading: true }));
 }
 
-function waterMesh(built: BuiltTrack): Mesh {
+function waterMesh(built: BuiltTrack, th: ThemeDef): Mesh {
   const size = built.track.size;
   const pos: number[] = [];
   const idx: number[] = [];
@@ -157,24 +157,10 @@ function waterMesh(built: BuiltTrack): Mesh {
   g.computeVertexNormals();
   const m = new Mesh(
     g,
-    new MeshPhongMaterial({ color: new Color('#6fc3e3'), transparent: true, opacity: 0.82, shininess: 90, specular: new Color('#ffffff') }),
+    new MeshPhongMaterial({ color: new Color(th.water), transparent: true, opacity: 0.82, shininess: 90, specular: new Color('#ffffff') }),
   );
   m.renderOrder = 1;
   return m;
-}
-
-function treeGeometry(): BufferGeometry {
-  const parts: [BufferGeometry, Color][] = [];
-  const trunk = new CylinderGeometry(0.35, 0.5, 2.2, 5);
-  trunk.translate(0, 1.1, 0);
-  parts.push([trunk, new Color('#a07c62')]);
-  const c1 = new ConeGeometry(2.6, 4.2, 7);
-  c1.translate(0, 3.6, 0);
-  parts.push([c1, new Color('#ffffff')]);
-  const c2 = new ConeGeometry(1.9, 3.4, 7);
-  c2.translate(0, 5.6, 0);
-  parts.push([c2, new Color('#ffffff')]);
-  return mergeColored(parts);
 }
 
 function mergeColored(parts: [BufferGeometry, Color][]): BufferGeometry {
@@ -195,48 +181,87 @@ function mergeColored(parts: [BufferGeometry, Color][]): BufferGeometry {
   return g;
 }
 
+/** Bakes many shapes (each with its own colour) into one mesh: one draw call for all trees / buildings. */
+class ShapeBatch {
+  pos: number[] = [];
+  col: number[] = [];
+  add(g: BufferGeometry, c: Color) {
+    const p = g.getAttribute('position');
+    for (let i = 0; i < p.count; i++) {
+      this.pos.push(p.getX(i), p.getY(i), p.getZ(i));
+      this.col.push(c.r, c.g, c.b);
+    }
+    g.dispose();
+  }
+  mesh(shadows: boolean): Mesh | null {
+    if (!this.pos.length) return null;
+    const g = new BufferGeometry();
+    g.setAttribute('position', new BufferAttribute(new Float32Array(this.pos), 3));
+    g.setAttribute('color', new BufferAttribute(new Float32Array(this.col), 3));
+    g.computeVertexNormals();
+    const m = new Mesh(g, new MeshLambertMaterial({ vertexColors: true, flatShading: true }));
+    m.castShadow = shadows;
+    m.receiveShadow = shadows;
+    return m;
+  }
+}
+
 /** Builds all static visuals for a track. */
 export function buildTrackVisuals(built: BuiltTrack, quality: Quality): Group {
   const group = new Group();
+  const th = getTheme(built.track.theme);
   const seed = built.track.seed ?? hashString(built.track.id);
-  const terrain = terrainMesh(built.terrain, seed);
+  const terrain = terrainMesh(built.terrain, seed, th);
   group.add(terrain);
-  group.add(farLand(built.terrain, seed, quality));
-  group.add(waterMesh(built));
+  group.add(farLand(built.terrain, seed, quality, th));
+  group.add(waterMesh(built, th));
 
   const road = meshFromData(built.road, new MeshLambertMaterial({ vertexColors: true, side: DoubleSide }));
   road.castShadow = true;
   road.receiveShadow = true;
   group.add(road);
 
-  // scenery (every tree and rock is solid, so all of them are drawn)
-  const trees = built.scenery.trees;
-  if (trees.length) {
-    const tg = treeGeometry();
-    const tm = new InstancedMesh(tg, new MeshLambertMaterial({ vertexColors: true, flatShading: true }), trees.length);
-    const m = new Matrix4();
-    const q = new Quaternion();
-    const tint = [new Color('#7fc58a'), new Color('#9ad48f'), new Color('#6db58c'), new Color('#b4d98a'), new Color('#f2b5a0')];
-    trees.forEach((t, i) => {
-      q.setFromAxisAngle(new Vector3(0, 1, 0), t.r);
-      m.compose(new Vector3(t.x, t.y - 0.2, t.z), q, new Vector3(t.s, t.h, t.s));
-      tm.setMatrixAt(i, m);
-      tm.setColorAt(i, tint[t.tint]);
-    });
-    tm.castShadow = quality === 'high';
-    group.add(tm);
+  // trees and buildings (every one is solid, so all of them are drawn)
+  const shadows = quality === 'high';
+  const m = new Matrix4();
+  const q = new Quaternion();
+  const v = new Vector3();
+  const yAxis = new Vector3(0, 1, 0);
+  const tints = th.treeTints.map((c) => new Color(c));
+  const colorCache = new Map<string, Color>();
+  const colorOf = (s: string) => {
+    let c = colorCache.get(s);
+    if (!c) colorCache.set(s, (c = new Color(s)));
+    return c;
+  };
+  const trees = new ShapeBatch();
+  const parts = new Map<TreeKind, Part[]>();
+  for (const t of built.scenery.trees) {
+    if (!parts.has(t.kind)) parts.set(t.kind, treeParts(t.kind));
+    q.setFromAxisAngle(yAxis, t.r);
+    m.compose(v.set(t.x, t.y - 0.2, t.z), q, new Vector3(t.s, t.h, t.s));
+    for (const part of parts.get(t.kind)!) trees.add(partGeometry(part, m), part.color === 'tint' ? tints[t.tint % tints.length] : colorOf(part.color));
   }
+  const tm = trees.mesh(shadows);
+  if (tm) group.add(tm);
+  const houses = new ShapeBatch();
+  for (const b of built.scenery.buildings) {
+    q.setFromAxisAngle(yAxis, b.r);
+    m.compose(v.set(b.x, b.y, b.z), q, new Vector3(1, 1, 1));
+    for (const part of buildingParts(b.kind)) houses.add(partGeometry(part, m), colorOf(part.color));
+  }
+  const hm = houses.mesh(shadows);
+  if (hm) group.add(hm);
+
   if (built.scenery.rocks.length) {
     const rg = new DodecahedronGeometry(1.3, 0);
-    const rm = new InstancedMesh(rg, new MeshLambertMaterial({ color: new Color('#cfc6d8'), flatShading: true }), built.scenery.rocks.length);
-    const m = new Matrix4();
-    const q = new Quaternion();
+    const rm = new InstancedMesh(rg, new MeshLambertMaterial({ color: new Color(th.rockColor), flatShading: true }), built.scenery.rocks.length);
     built.scenery.rocks.forEach((r, i) => {
       q.setFromAxisAngle(new Vector3(0.3, 1, 0.2).normalize(), r.r);
       m.compose(new Vector3(r.x, r.y, r.z), q, new Vector3(r.s, r.s * 0.7, r.s));
       rm.setMatrixAt(i, m);
     });
-    rm.castShadow = quality === 'high';
+    rm.castShadow = shadows;
     group.add(rm);
   }
   return group;

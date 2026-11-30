@@ -95,6 +95,9 @@ export const COL = {
   gateDark: new Color('#2f3245'),
   lip: new Color('#ffd27a'),
   lipDark: new Color('#3a3d4f'),
+  /** earth under a banked curve and on a tunnel: recoloured to the landscape */
+  berm: new Color('#9fcf8c'),
+  hill: new Color('#8fc77f'),
 };
 
 const H = TILE / 2;
@@ -330,6 +333,122 @@ const curve2: PieceDef = {
   build(vis, solid) {
     standardRoad(vis, solid, curve2Path, 28);
     curbs(vis, curve2Path, 28, 1);
+  },
+};
+
+// ---------------------------------------------------------------- banked curve
+// The wide curve, tilted towards the inside (up to 28 degrees), on an
+// earth bank. Banking lets you corner much faster. It eases in and out so
+// both ends are flat.
+const BANK = (28 * Math.PI) / 180;
+const bankAngle = (u: number) => BANK * smooth(Math.max(0, Math.min(1, Math.min(u, 1 - u) / 0.3)));
+const bankPath: PathFn = (u) => {
+  const a = (u * Math.PI) / 2;
+  const cx = TILE, cz = TILE;
+  const p = v3(cx - wideR * Math.cos(a), 0, cz - wideR * Math.sin(a));
+  const inward = v3(cx - p.x, 0, cz - p.z).normalize();
+  const th = bankAngle(u);
+  p.y = HW * Math.sin(th); // the inner edge stays at ground level
+  return { p, up: v3(0, Math.cos(th), 0).addScaledVector(inward, Math.sin(th)).normalize() };
+};
+const bank: PieceDef = {
+  ...curve2,
+  id: 'bank',
+  crossable: false,
+  name: 'Banked curve',
+  aiPath: bankPath,
+  hint: 'Wide curve tilted inwards: take it much faster than a flat one. 2x2 tiles.',
+  build(vis, solid) {
+    sweepRoad(vis, solid, bankPath, {
+      samples: 32,
+      left: () => -HW,
+      right: () => HW,
+      thickness: 6,
+      topColor: asphaltTop,
+      sideColor: COL.berm,
+      rails: { height: 0.9, width: 0.35, color: COL.rail, left: true, right: false, from: 0.15, to: 0.85 },
+    });
+    edgeLines(vis, bankPath, 32);
+    centerDashes(vis, bankPath, 30);
+  },
+};
+
+// ---------------------------------------------------------------- tunnel
+const TUN_H = 6.5;
+const tunnel: PieceDef = {
+  ...straight,
+  id: 'tunnel',
+  crossable: false,
+  name: 'Tunnel',
+  hint: 'Straight road through a tunnel under a grassy hill.',
+  build(vis, solid) {
+    standardRoad(vis, solid, straightPath(), 6);
+    const wall = new Color('#d9d1c5'), dark = new Color('#7d7f8f'), hill = COL.hill;
+    for (const sx of [-1, 1]) {
+      const m = new Matrix4().makeTranslation(sx * (HW + 0.6), TUN_H / 2, 0);
+      vis.addBox(m, 1.2, TUN_H, TILE, dark);
+      solid.addBox(m, 1.2, TUN_H, TILE, dark);
+    }
+    const roof = new Matrix4().makeTranslation(0, TUN_H + 0.4, 0);
+    vis.addBox(roof, ROAD_W + 2.4, 0.8, TILE, dark);
+    solid.addBox(roof, ROAD_W + 2.4, 0.8, TILE, dark);
+    // portals
+    for (const z of [H - 0.6, -H + 0.6]) {
+      vis.addBox(new Matrix4().makeTranslation(0, TUN_H + 1.1, z), ROAD_W + 4, 2.2, 1.2, wall);
+      for (const sx of [-1, 1]) vis.addBox(new Matrix4().makeTranslation(sx * (HW + 1.6), TUN_H / 2, z), 1.4, TUN_H, 1.2, wall);
+    }
+    // the hill on top (visual): a low stepped mound
+    for (let k = 0; k < 3; k++) {
+      const w = ROAD_W + 10 - k * 4, hh = 1.6;
+      vis.addBox(new Matrix4().makeTranslation(0, TUN_H + 0.8 + hh / 2 + k * hh, 0), w, hh, TILE - 2.4 - k * 3, hill);
+    }
+  },
+};
+
+// ---------------------------------------------------------------- half-pipe
+// A U-shaped channel: flat in the middle, the sides curve up to 4 m. The
+// walls grow in over the first and last few metres so the ends meet normal road.
+const HP_FLAT = 3, HP_WALL = 5, HP_TOP = 4;
+function halfpipeProfile(x: number, f: number) {
+  const ax = Math.abs(x);
+  if (ax <= HP_FLAT) return 0;
+  const t = Math.min(1, (ax - HP_FLAT) / HP_WALL);
+  return f * HP_TOP * (1 - Math.cos((t * Math.PI) / 2));
+}
+const halfpipe: PieceDef = {
+  ...straight,
+  id: 'halfpipe',
+  crossable: false,
+  name: 'Half-pipe',
+  hint: 'U-shaped channel: ride up the walls if you like.',
+  build(vis, solid) {
+    const nz = 24, nx = 16;
+    const xs: number[] = [];
+    for (let k = 0; k <= nx; k++) xs.push(-(HP_FLAT + HP_WALL) + ((HP_FLAT + HP_WALL) * 2 * k) / nx);
+    const wallF = (z: number) => smooth(Math.min(1, (H - Math.abs(z)) / 5));
+    const top = asphaltTop(), side = new Color('#f4a6b8');
+    for (let iz = 0; iz < nz; iz++) {
+      const z0 = H - (iz * TILE) / nz, z1 = H - ((iz + 1) * TILE) / nz;
+      const f0 = wallF(z0), f1 = wallF(z1);
+      for (let ix = 0; ix < nx; ix++) {
+        const xa = xs[ix], xb = xs[ix + 1];
+        const a = v3(xa, halfpipeProfile(xa, f0), z0), b = v3(xb, halfpipeProfile(xb, f0), z0);
+        const c = v3(xb, halfpipeProfile(xb, f1), z1), d = v3(xa, halfpipeProfile(xa, f1), z1);
+        const col = Math.abs((xa + xb) / 2) > HP_FLAT + 0.2 ? side : top;
+        vis.addQuadPts(a, b, c, d, col);
+        solid.addQuadPts(a, b, c, d, col);
+      }
+      // outer faces down to the ground
+      for (const sx of [-1, 1]) {
+        const x = sx * (HP_FLAT + HP_WALL);
+        const h0 = halfpipeProfile(x, f0), h1 = halfpipeProfile(x, f1);
+        const p0 = v3(x, h0, z0), p1 = v3(x, h1, z1), q1 = v3(x, -DECK_T, z1), q0 = v3(x, -DECK_T, z0);
+        if (sx > 0) vis.addQuadPts(p0, q0, q1, p1, COL.concrete);
+        else vis.addQuadPts(p0, p1, q1, q0, COL.concrete);
+      }
+    }
+    edgeLines(vis, straightPath(), 6, HP_FLAT);
+    centerDashes(vis, straightPath(), 10);
   },
 };
 
@@ -817,10 +936,15 @@ const gapc: PieceDef = {
 
 // ---------------------------------------------------------------- registry
 export const PIECES: Record<string, PieceDef> = Object.fromEntries(
-  [start, straight, curve, curve2, chicane, slope, ramp, elevated, bridge, loop, cork, corkl, kicker, gapw, gapc].map((p) => [p.id, p]),
+  [start, straight, curve, curve2, bank, chicane, tunnel, halfpipe, slope, ramp, elevated, bridge, loop, cork, corkl, kicker, gapw, gapc].map((p) => [p.id, p]),
 );
 
-export const PALETTE_ORDER = ['start', 'straight', 'curve', 'curve2', 'chicane', 'slope', 'ramp', 'elevated', 'bridge', 'loop', 'cork', 'corkl', 'kicker', 'gapw', 'gapc'];
+export const PALETTE_ORDER = ['start', 'straight', 'curve', 'curve2', 'bank', 'chicane', 'tunnel', 'halfpipe', 'slope', 'ramp', 'elevated', 'bridge', 'loop', 'cork', 'corkl', 'kicker', 'gapw', 'gapc'];
+
+/** Road surfaces (dirt, ice) can be used on plain road pieces, not on stunts or the start. */
+export function surfaceAllowed(def: PieceDef): boolean {
+  return def.group !== 'stunt' && !def.isStart && !def.ai?.kicker && !def.ai?.gap;
+}
 
 export function getPiece(id: string): PieceDef {
   const p = PIECES[id];

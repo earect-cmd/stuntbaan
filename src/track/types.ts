@@ -8,8 +8,11 @@ export interface TrackData {
   laps: number;
   /** Grid size (tiles per side). */
   size: number;
-  /** Pieces: [pieceId, column i, row j, rotation 0-3, elevation level]. (i, j) is the top-left cell of the footprint. */
-  pieces: [string, number, number, number, number][];
+  /**
+   * Pieces: [pieceId, column i, row j, rotation 0-3, elevation level, surface?].
+   * (i, j) is the top-left cell of the footprint. Surface: 0 asphalt (default), 1 dirt, 2 ice.
+   */
+  pieces: [string, number, number, number, number, number?][];
   /**
    * Terrain corner heights, (size+1)^2 characters, row-major (row = z).
    * Character code '0' = level -1 (lake), '1' = level 0, ... '9' = level 8.
@@ -21,6 +24,8 @@ export interface TrackData {
   difficulty?: number;
   /** Seed for scenery. */
   seed?: number;
+  /** Landscape: 'meadow' (default), 'desert', 'winter' or 'autumn'. */
+  theme?: string;
 }
 
 export interface PlacedPiece {
@@ -29,10 +34,12 @@ export interface PlacedPiece {
   j: number;
   r: number;
   e: number;
+  /** road surface: 0 asphalt, 1 dirt, 2 ice */
+  s?: number;
 }
 
 export function piecesOf(t: TrackData): PlacedPiece[] {
-  return t.pieces.map(([id, i, j, r, e]) => ({ id, i, j, r, e }));
+  return t.pieces.map(([id, i, j, r, e, s]) => ({ id, i, j, r, e, s: s ?? 0 }));
 }
 
 export function flatTerrain(size: number, level = 0): string {

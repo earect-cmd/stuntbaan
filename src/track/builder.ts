@@ -5,7 +5,11 @@ import { MeshData } from './mesh';
 import { TrackData, terrainLevel } from './types';
 import { Route, Validation, buildRoute, validate } from './route';
 import { cellKey, levelRange } from './layout';
+import { BUILDING_RADIUS, BuildingKind, ThemeDef, TreeKind, getTheme } from './themes';
+import { COL, surfaceAllowed } from './pieces';
 import type { BuildContext } from './pieces';
+import { Color } from 'three';
+import { SURFACE_COLORS } from '../core/surfaces';
 
 export interface Terrain {
   /** Vertices per side. */
@@ -20,9 +24,10 @@ export interface Terrain {
 }
 
 export interface Scenery {
-  /** s = size, h = height scale, r = rotation, tint = colour index */
-  trees: { x: number; y: number; z: number; s: number; h: number; r: number; tint: number }[];
+  /** s = size, h = height scale, r = rotation, tint = colour index (theme's tree tints) */
+  trees: { x: number; y: number; z: number; s: number; h: number; r: number; tint: number; kind: TreeKind }[];
   rocks: { x: number; y: number; z: number; s: number; r: number }[];
+  buildings: { kind: BuildingKind; x: number; y: number; z: number; r: number }[];
 }
 
 export interface BuiltTrack {
@@ -31,7 +36,10 @@ export interface BuiltTrack {
   route: Route | null;
   terrain: Terrain;
   road: MeshData;
+  /** all drivable / solid track geometry */
   solid: MeshData;
+  /** the same split by road surface (0 asphalt, 1 dirt, 2 ice) for the physics */
+  solids: MeshData[];
   /** Grid cells that should not get a water surface (chasms). */
   chasmCells: Set<string>;
   scenery: Scenery;
@@ -142,6 +150,9 @@ export function buildTrack(track: TrackData, _opts: { visuals?: boolean } = {}):
   // ---------------------------------------------------------- road geometry
   const road = new MeshData();
   const solid = new MeshData();
+  const solids = [new MeshData(), new MeshData(), new MeshData()];
+  const remap = surfaceRemap();
+  const theme = getTheme(track.theme);
   const occAll = validation.occ;
   for (const P of validation.placements) {
     const vis = new MeshData();
@@ -165,41 +176,107 @@ export function buildTrack(track: TrackData, _opts: { visuals?: boolean } = {}):
         }
       : undefined;
     P.def.build(vis, sol, ctx);
+    const surf = surfaceAllowed(P.def) ? Math.max(0, Math.min(2, P.piece.s ?? 0)) : 0;
+    if (surf > 0) remap(vis, surf);
+    landRemap(vis, theme);
     vis.transform(P.matrix);
     sol.transform(P.matrix);
     road.append(vis);
     solid.append(sol);
+    solids[surf].append(sol);
   }
 
   // ---------------------------------------------------------- scenery
-  // Always generated: trees and rocks are solid (physics), not just decoration.
-  const scenery: Scenery = { trees: [], rocks: [] };
+  // Always generated: trees, rocks and buildings are solid (physics), not just decoration.
+  const scenery: Scenery = { trees: [], rocks: [], buildings: [] };
   {
     const rnd = makeRng(seed ^ 0x9e3779b9);
-    const nearRoad = (i: number, j: number) => {
-      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) if (roadCells.has(cellKey(i + di, j + dj))) return true;
+    const roadWithin = (i: number, j: number, r: number) => {
+      for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) if (roadCells.has(cellKey(i + di, j + dj))) return true;
       return false;
     };
     const lo = -MARGIN, hi = size + MARGIN;
+    // a few buildings as landmarks, two or three cells from the road
+    const dry = (x: number, z: number, r: number) =>
+      [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]].every(([dx, dz]) => terrainHeightAt(terrain, x + dx, z + dz) > WATER_Y + 0.8 && !chasmCells.has(cellKey(Math.floor((x + dx) / TILE), Math.floor((z + dz) / TILE))));
+    for (let n = 0; n < 400 && scenery.buildings.length < 8; n++) {
+      const i = Math.floor(lo + 1 + rnd() * (hi - lo - 2)), j = Math.floor(lo + 1 + rnd() * (hi - lo - 2));
+      if (roadWithin(i, j, 1) || !roadWithin(i, j, 3)) continue;
+      const kind = theme.buildings[Math.floor(rnd() * theme.buildings.length)];
+      const R = BUILDING_RADIUS[kind];
+      const x = (i + 0.5) * TILE + (rnd() - 0.5) * 8, z = (j + 0.5) * TILE + (rnd() - 0.5) * 8;
+      if (!dry(x, z, R)) continue;
+      if (scenery.buildings.some((b) => Math.hypot(b.x - x, b.z - z) < R + BUILDING_RADIUS[b.kind] + 8)) continue;
+      const y = Math.min(...[[0, 0], [R, 0], [-R, 0], [0, R], [0, -R]].map(([dx, dz]) => terrainHeightAt(terrain, x + dx, z + dz))) - 0.1;
+      scenery.buildings.push({ kind, x, y, z, r: Math.floor(rnd() * 4) * (Math.PI / 2) + (rnd() - 0.5) * 0.3 });
+    }
+    const pickTree = (): TreeKind => {
+      let q = rnd() * theme.trees.reduce((a, t) => a + t[1], 0);
+      for (const [k, w] of theme.trees) if ((q -= w) <= 0) return k;
+      return theme.trees[0][0];
+    };
     const tries = 1400;
     for (let n = 0; n < tries; n++) {
       const x = (lo + rnd() * (hi - lo)) * TILE;
       const z = (lo + rnd() * (hi - lo)) * TILE;
       const i = Math.floor(x / TILE), j = Math.floor(z / TILE);
-      if (nearRoad(i, j)) continue;
+      if (roadWithin(i, j, 1)) continue;
       const y = terrainHeightAt(terrain, x, z);
       if (y < WATER_Y + 0.6) continue;
+      if (scenery.buildings.some((b) => Math.hypot(b.x - x, b.z - z) < BUILDING_RADIUS[b.kind] + 4)) continue;
       // cluster trees using noise
       const dens = noise2(x / 90, z / 90);
       const r = rnd();
       if (dens > 0.05 && r < 0.6) {
         const s = 0.8 + rnd() * 0.7;
-        const tint = rnd() < 0.08 ? 4 : Math.floor(rnd() * 4);
-        scenery.trees.push({ x, y, z, s, h: s * (0.9 + rnd() * 0.3), r: rnd() * Math.PI * 2, tint });
-      }
-      else if (r > 0.93) scenery.rocks.push({ x, y, z, s: 0.6 + rnd() * 1.6, r: rnd() * Math.PI * 2 });
+        const tint = Math.floor(rnd() * theme.treeTints.length);
+        const h = s * (0.9 + rnd() * 0.3);
+        const rot = rnd() * Math.PI * 2;
+        const kind = pickTree();
+        if (rnd() < theme.treeDensity) scenery.trees.push({ x, y, z, s, h, r: rot, tint, kind });
+      } else if (r > 0.93) scenery.rocks.push({ x, y, z, s: 0.6 + rnd() * 1.6, r: rnd() * Math.PI * 2 });
     }
   }
 
-  return { track, validation, route, terrain, road, solid, chasmCells, scenery };
+  return { track, validation, route, terrain, road, solid, solids, chasmCells, scenery };
+}
+
+/** Recolours a piece's road top and markings for dirt or ice. */
+function surfaceRemap() {
+  const near = (c: number[], k: number, col: Color) => Math.abs(c[k] - col.r) + Math.abs(c[k + 1] - col.g) + Math.abs(c[k + 2] - col.b) < 2e-3;
+  const asphalt = [COL.asphalt, COL.asphaltDark];
+  return (md: MeshData, surf: number) => {
+    const sc = SURFACE_COLORS[surf];
+    const top = new Color(sc.top), line = new Color(sc.line), dash = new Color(sc.dash);
+    const c = md.colors;
+    for (let k = 0; k < c.length; k += 3) {
+      let to: Color | null = null;
+      if (asphalt.some((a) => near(c, k, a))) to = top;
+      else if (near(c, k, COL.line)) to = line;
+      else if (near(c, k, COL.dash)) to = dash;
+      if (to) {
+        c[k] = to.r;
+        c[k + 1] = to.g;
+        c[k + 2] = to.b;
+      }
+    }
+  };
+}
+
+/** Earth parts of the track (bank, tunnel hill) take the landscape's colour. */
+function landRemap(md: MeshData, theme: ThemeDef) {
+  const pairs: [Color, Color][] = [
+    [COL.berm, new Color(theme.grass[1])],
+    [COL.hill, new Color(theme.grass[0])],
+  ];
+  const c = md.colors;
+  for (let k = 0; k < c.length; k += 3) {
+    for (const [from, to] of pairs) {
+      if (Math.abs(c[k] - from.r) + Math.abs(c[k + 1] - from.g) + Math.abs(c[k + 2] - from.b) < 2e-3) {
+        c[k] = to.r;
+        c[k + 1] = to.g;
+        c[k + 2] = to.b;
+      }
+    }
+  }
 }

@@ -2,6 +2,7 @@ import { ROAD_W, TILE } from '../core/constants';
 import { Placement, place } from '../track/layout';
 import { CHICANE_BLOCKS, PIECES } from '../track/pieces';
 import { Vector3 } from 'three';
+import { SURFACE_COLORS } from '../core/surfaces';
 import { PlacedPiece, TrackData, piecesOf, terrainLevel } from '../track/types';
 
 /**
@@ -195,7 +196,7 @@ export function drawPiece(ctx: CanvasRenderingContext2D, pl: Placement, view: Ma
     ctx.strokeStyle = raised ? ASPHALT_DARK : 'rgba(45,48,71,0.35)';
     ctx.lineWidth = roadW + Math.max(2, s * (raised ? 0.1 : 0.04));
     strokePath(ctx, pts);
-    ctx.strokeStyle = ASPHALT;
+    ctx.strokeStyle = SURFACE_COLORS[def.group !== 'stunt' ? (pl.piece.s ?? 0) : 0]?.map ?? ASPHALT;
     ctx.lineWidth = roadW;
     strokePath(ctx, pts);
     if (s >= 16) {
@@ -245,6 +246,27 @@ export function drawPiece(ctx: CanvasRenderingContext2D, pl: Placement, view: Ma
       ctx.beginPath();
       ctx.ellipse(x, y, s * 0.2, s * 0.08, Math.atan2(dy, dx) + Math.PI / 2, 0, Math.PI * 2);
       ctx.stroke();
+    }
+  } else if (id === 'tunnel' || id === 'halfpipe') {
+    // tunnel: a dark roof over the road; half-pipe: pink walls on both sides
+    const [x0, y0] = ptAt(0.12), [x1, y1] = ptAt(0.88);
+    const [dx, dy] = dirAt(0.5);
+    const px = -dy, py = dx;
+    const w = id === 'tunnel' ? roadW * 0.62 : roadW * 0.62;
+    ctx.strokeStyle = id === 'tunnel' ? 'rgba(47,50,69,0.75)' : '#f4a6b8';
+    ctx.lineWidth = id === 'tunnel' ? roadW * 1.15 : Math.max(2, s * 0.08);
+    if (id === 'tunnel') {
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.stroke();
+    } else {
+      for (const sg of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(x0 + px * w * sg, y0 + py * w * sg);
+        ctx.lineTo(x1 + px * w * sg, y1 + py * w * sg);
+        ctx.stroke();
+      }
     }
   } else if (id === 'chicane') {
     // the two blocks

@@ -7,6 +7,8 @@ import { validate } from '../track/route';
 import { trackThumbnail } from '../editor/mapdraw';
 import { DRIVERS, getDriver } from '../game/drivers';
 import { CARS, carStats, getCar } from '../game/cars';
+import { portraitImg } from './portrait';
+import { carPhotos } from '../render/carThumb';
 import type { RaceResult } from '../game/session';
 import type { Input } from '../input/input';
 import { isTouchDevice } from '../input/input';
@@ -87,73 +89,64 @@ export async function opponentSelect(
 ) {
   const ghost = await getGhost(track.id);
   const best = await getBest(track.id);
-  const pickRow = (items: { id: string; el: HTMLElement }[], current: string, set: (id: string) => void) => {
-    const row = h('div', { class: 'picks' });
-    const mark = (id: string) => items.forEach((it) => it.el.classList.toggle('selected', it.id === id));
-    for (const it of items) {
-      it.el.addEventListener('click', () => {
-        mark(it.id);
-        set(it.id);
-        a.changed();
-      });
-      row.append(it.el);
-    }
-    mark(current);
-    return row;
-  };
   const bar = (label: string, v: number) =>
-    h('div', { class: 'stat' }, h('span', {}, label), h('i', {}, h('b', { style: { width: `${Math.round(v * 100)}%` } })));
-  const carRow = pickRow(
-    CARS.map((c) => {
-      const st = carStats(c);
-      return {
-        id: c.id,
-        el: h(
-          'div',
-          { class: 'pick', title: c.blurb },
-          h('div', { class: 'pick-head' }, h('span', { class: 'swatch', style: { background: c.color } }), h('b', {}, c.name)),
-          bar('Speed', st.speed),
-          bar('Accel', st.accel),
-          bar('Grip', st.grip),
-          bar('Tough', st.tough),
-        ),
-      };
-    }),
-    getCar(settings.car).id,
-    (id) => {
-      settings.car = id;
-      carInfo.textContent = getCar(id).blurb;
-    },
-  );
-  const carInfo = h('p', { class: 'hint-text' }, getCar(settings.car).blurb);
-  const oppRow = pickRow(
-    DRIVERS.map((d) => ({
-      id: d.id,
-      el: h(
-        'div',
-        { class: 'pick', title: d.style },
-        h('div', { class: 'pick-head' }, h('span', { class: 'swatch', style: { background: getCar(d.car).color } }), h('b', {}, d.name)),
-        h('small', {}, getCar(d.car).name),
-      ),
-    })),
-    getDriver(settings.opponent).id,
-    (id) => {
-      settings.opponent = id;
-      oppInfo.textContent = getDriver(id).style;
-    },
-  );
-  const oppInfo = h('p', { class: 'hint-text' }, getDriver(settings.opponent).style);
+    h('div', { class: 'stat' }, h('span', {}, label), h('i', {}, h('b', { style: { width: `${Math.round(Math.max(0.06, Math.min(1, v)) * 100)}%` } })));
+  const photos = carPhotos(CARS);
+
+  // your car: one at a time, flip through with the arrows (or swipe)
+  const carCard = (k: number) => {
+    const c = CARS[k];
+    const st = carStats(c);
+    const photo = photos.get(c.id);
+    return h(
+      'div',
+      { class: 'carousel-card' },
+      photo ? h('img', { class: 'car-photo big', src: photo, alt: c.name }) : null,
+      h('div', { class: 'carousel-name' }, h('span', { class: 'swatch', style: { background: c.color } }), c.name),
+      h('p', { class: 'carousel-text' }, c.blurb),
+      h('div', { class: 'stats' }, bar('Speed', st.speed), bar('Accel', st.accel), bar('Grip', st.grip), bar('Tough', st.tough)),
+    );
+  };
+  const carIdx = Math.max(0, CARS.findIndex((c) => c.id === getCar(settings.car).id));
+  const carPicker = carousel('car', CARS.length, carIdx, carCard, (k) => {
+    settings.car = CARS[k].id;
+    a.changed();
+  });
+
+  // the AI opponent, with their portrait and their car
+  const oppCard = (k: number) => {
+    const d = DRIVERS[k];
+    const car = getCar(d.car);
+    const photo = photos.get(car.id);
+    return h(
+      'div',
+      { class: 'carousel-card' },
+      h('div', { class: 'opp-head' }, portraitImg(d, 92, 'portrait big'), photo ? h('img', { class: 'car-photo small', src: photo, alt: car.name }) : null),
+      h('div', { class: 'carousel-name' }, d.name),
+      h('div', { class: 'carousel-sub' }, h('span', { class: 'swatch small', style: { background: car.color } }), ' drives the ', car.name),
+      h('p', { class: 'carousel-text' }, d.style),
+      h('div', { class: 'stats' }, bar('Pace', (d.speed * d.gripUse - 0.5) / 0.45), bar('Risk', d.wobble * 0.6 + d.cut * 0.25 + (d.brakeA - 6.5) / 30)),
+    );
+  };
+  const oppIdx = Math.max(0, DRIVERS.findIndex((d) => d.id === getDriver(settings.opponent).id));
+  const oppPicker = carousel('opponent', DRIVERS.length, oppIdx, oppCard, (k) => {
+    settings.opponent = DRIVERS[k].id;
+    const sub = ui.querySelector('.vs-ai .opt-sub');
+    if (sub) sub.textContent = `Race ${DRIVERS[k].short}`;
+    a.changed();
+  });
+
   const opt = (label: string, sub: string, ai: boolean, gh: boolean, cls = '') =>
     h(
       'button',
       {
         class: 'btn ' + cls,
-        style: { flexDirection: 'column', minHeight: '84px', flex: '1 1 150px', gap: '2px' },
+        style: { flexDirection: 'column', minHeight: '74px', flex: '1 1 140px', gap: '2px' },
         disabled: gh && !ghost,
         onclick: () => a.start(ai ? getDriver(settings.opponent).id : null, gh),
       },
       h('span', {}, label),
-      h('small', { style: { fontWeight: 600, fontSize: '12px', opacity: 0.8 } }, sub),
+      h('small', { class: 'opt-sub', style: { fontWeight: 600, fontSize: '12px', opacity: 0.8 } }, sub),
     );
   show(
     ui,
@@ -162,27 +155,58 @@ export async function opponentSelect(
       { class: 'screen dim' },
       h(
         'div',
-        { class: 'panel' },
+        { class: 'panel', style: { maxWidth: '900px' } },
         h('div', { class: 'row' }, h('h2', { style: { margin: 0 } }, track.name), h('div', { class: 'spacer' }), h('button', { class: 'btn small', onclick: a.back }, '← Back')),
         h('p', { class: 'hint-text' }, `${track.laps} lap${track.laps > 1 ? 's' : ''} · Best time ${fmtTime(best?.time)}${ghost ? ` · Ghost ${fmtTime(ghost.time)}` : ' · No ghost yet'}`),
-        h('h3', {}, 'Your car'),
-        carRow,
-        carInfo,
-        h('h3', {}, 'AI opponent'),
-        oppRow,
-        oppInfo,
-        h('h3', {}, 'Race'),
+        h('div', { class: 'pickers' }, h('div', {}, h('h3', {}, 'Your car'), carPicker), h('div', {}, h('h3', {}, 'AI opponent'), oppPicker)),
         h(
           'div',
-          { class: 'row' },
+          { class: 'row', style: { marginTop: '12px' } },
           opt('Solo', 'Just you and the clock', false, false),
-          opt('vs AI', 'Race the opponent above', true, false, 'primary'),
+          opt('vs AI', `Race ${getDriver(settings.opponent).short}`, true, false, 'primary vs-ai'),
           opt('vs Ghost', ghost ? 'Your best run' : 'Finish a race first', false, true, 'sky'),
           opt('vs Both', 'AI and your ghost', true, true, 'lemon'),
         ),
       ),
     ),
   );
+}
+
+/**
+ * A carousel: shows one item at a time with arrows left and right (also
+ * swipe on a touch screen, or the arrow keys while the pointer is over it).
+ */
+function carousel(what: string, count: number, start: number, render: (i: number) => HTMLElement, onChange: (i: number) => void): HTMLElement {
+  let i = start;
+  const stage = h('div', { class: 'carousel-stage' });
+  const pos = h('div', { class: 'carousel-pos' });
+  const paint = () => {
+    stage.replaceChildren(render(i));
+    pos.textContent = `${i + 1} / ${count}`;
+  };
+  const go = (d: number) => {
+    i = (i + d + count) % count;
+    paint();
+    onChange(i);
+  };
+  const prev = h('button', { class: 'btn carousel-arrow', title: `Previous ${what}`, 'aria-label': `Previous ${what}`, onclick: () => go(-1) }, '◀');
+  const next = h('button', { class: 'btn carousel-arrow', title: `Next ${what}`, 'aria-label': `Next ${what}`, onclick: () => go(1) }, '▶');
+  const box = h('div', { class: 'carousel', tabindex: '0' }, prev, h('div', { class: 'carousel-body' }, stage, pos), next);
+  let sx: number | null = null;
+  stage.addEventListener('pointerdown', (e) => (sx = e.clientX));
+  stage.addEventListener('pointerup', (e) => {
+    if (sx !== null && Math.abs(e.clientX - sx) > 40) go(e.clientX < sx ? 1 : -1);
+    sx = null;
+  });
+  box.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowLeft') go(-1);
+    else if (e.key === 'ArrowRight') go(1);
+    else return;
+    e.preventDefault();
+  });
+  box.addEventListener('pointerenter', () => box.focus({ preventScroll: true }));
+  paint();
+  return box;
 }
 
 export function settingsScreen(ui: HTMLElement, s: Settings, input: Input, a: { changed(): void; back(): void; quality(q: 'low' | 'high'): void; sound(on: boolean): void }) {
@@ -379,7 +403,7 @@ export function pauseScreen(ui: HTMLElement, a: { resume(): void; restart(): voi
 export function resultsScreen(
   ui: HTMLElement,
   r: RaceResult,
-  opts: { hadAI: boolean; testDrive: boolean },
+  opts: { hadAI: boolean; testDrive: boolean; aiName?: string },
   a: { retry(): void; menu(): void; saveGhost(): Promise<void> },
 ) {
   const ghostRow = h('div', { class: 'row center' });
@@ -402,7 +426,8 @@ export function resultsScreen(
   };
   fillGhost();
   let verdict = '';
-  if (opts.hadAI) verdict = r.position === 1 ? '🏆 You beat the AI!' : `The AI won${r.aiTime ? ` (${fmtTime(r.aiTime)})` : ''}`;
+  const who = opts.aiName ?? 'the AI';
+  if (opts.hadAI) verdict = r.position === 1 ? `🏆 You beat ${who}!` : `${who[0].toUpperCase() + who.slice(1)} won${r.aiTime ? ` (${fmtTime(r.aiTime)})` : ''}`;
   show(
     ui,
     h(

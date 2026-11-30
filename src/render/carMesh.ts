@@ -84,6 +84,77 @@ export class CarModel {
         box(0, yb + 0.57, -0.95, w * 0.5, 0.02, 0.6, accent); // bonnet stripe
         lights(yb + 0.34, yb + 0.45);
         break;
+      case 'italian': { // flat wedge, cabin far forward, louvres and a small wing
+        box(0, yb + 0.19, 0.25, w, 0.38, l - 0.5, paint);
+        wedge(md, w * 0.98, 0.18, 1.5, yb + 0.03, -l / 2 + 0.02, paint);
+        cabin(md, w * 0.8, w * 0.56, 0.34, 1.55, 0.8, yb + 0.38, -0.2, paint, glass);
+        for (let k = 0; k < 5; k++) box(0, yb + 0.385, 0.85 + k * 0.2, w * 0.62, 0.02, 0.09, dark);
+        box(-w / 2 - 0.01, yb + 0.3, 0.35, 0.03, 0.16, 0.7, dark); // side intakes
+        box(w / 2 + 0.01, yb + 0.3, 0.35, 0.03, 0.16, 0.7, dark);
+        box(0, yb + 0.72, l / 2 - 0.22, w * 0.86, 0.06, 0.36, paint); // wing
+        box(-w * 0.28, yb + 0.55, l / 2 - 0.22, 0.07, 0.32, 0.12, dark);
+        box(w * 0.28, yb + 0.55, l / 2 - 0.22, 0.07, 0.32, 0.12, dark);
+        lights(yb + 0.18, yb + 0.28);
+        break;
+      }
+      case 'proto': { // long, low, wheel arches, bubble canopy, tail fin
+        box(0, yb + 0.16, 0.1, w * 0.9, 0.3, l - 0.3, paint);
+        wedge(md, w * 0.9, 0.16, 1.0, yb + 0.02, -l / 2, paint);
+        for (const sx of [-1, 1])
+          for (const sz of [-1, 1]) box(sx * w * 0.38, yb + 0.33, (sz * cfg.wheelBase) / 2, w * 0.26, 0.3, 1.0, paint); // arches
+        cabin(md, w * 0.5, w * 0.38, 0.32, 1.3, 0.75, yb + 0.31, -0.25, paint, glass);
+        box(0, yb + 0.62, 1.15, 0.06, 0.5, 1.2, accent); // fin
+        box(0, yb + 0.82, l / 2 - 0.2, w * 0.95, 0.06, 0.4, accent); // wing
+        box(-w * 0.35, yb + 0.6, l / 2 - 0.2, 0.06, 0.4, 0.3, dark);
+        box(w * 0.35, yb + 0.6, l / 2 - 0.2, 0.06, 0.4, 0.3, dark);
+        box(0, yb + 0.06, -l / 2 + 0.05, w * 0.95, 0.04, 0.3, dark); // splitter
+        box(0, yb + 0.315, -0.9, w * 0.25, 0.02, 1.6, accent); // stripe
+        lights(yb + 0.2, yb + 0.3);
+        break;
+      }
+      case 'openwheel': { // narrow tub, open cockpit, front and rear wings, sidepods
+        box(0, yb + 0.2, 0.25, w * 0.62, 0.32, l * 0.62, paint);
+        wedge(md, w * 0.45, 0.16, 1.5, yb + 0.1, -l / 2 + 0.15, paint);
+        box(0, yb + 0.12, -l / 2 + 0.2, cfg.track + 0.35, 0.05, 0.45, accent); // front wing
+        box(0, yb + 0.85, l / 2 - 0.2, cfg.track * 0.7, 0.06, 0.4, accent); // rear wing
+        box(-cfg.track * 0.33, yb + 0.6, l / 2 - 0.2, 0.05, 0.5, 0.4, paint);
+        box(cfg.track * 0.33, yb + 0.6, l / 2 - 0.2, 0.05, 0.5, 0.4, paint);
+        for (const sx of [-1, 1]) box(sx * w * 0.62, yb + 0.2, 0.35, w * 0.5, 0.26, 1.5, paint); // sidepods
+        box(0, yb + 0.38, -0.1, w * 0.4, 0.06, 0.7, dark); // cockpit opening
+        box(0, yb + 0.5, -0.05, 0.28, 0.26, 0.3, new Color('#ffd166')); // helmet
+        box(0, yb + 0.45, 0.9, 0.24, 0.32, 1.0, paint); // engine cover / airbox
+        box(0, yb + 0.6, 0.55, 0.2, 0.12, 0.18, dark);
+        box(0, yb + 0.3, l / 2 + 0.01, 0.2, 0.1, 0.04, tail);
+        break;
+      }
+      case 'rally': { // upright coupe, light pod, roof scoop, mud flaps, stripes
+        box(0, yb + 0.28, 0.05, w, 0.56, l - 0.1, paint);
+        wedge(md, w * 0.96, 0.38, 0.5, yb + 0.04, -l / 2, paint);
+        cabin(md, w * 0.9, w * 0.78, 0.55, 2.0, 1.55, yb + 0.56, 0.35, paint, glass);
+        box(0, yb + 1.13, 0.2, 0.4, 0.08, 0.5, dark); // roof scoop
+        box(0, yb + 0.6, -l / 2 + 0.35, w * 0.7, 0.14, 0.12, dark); // light pod
+        for (const x of [-0.27, -0.09, 0.09, 0.27]) box(x * w, yb + 0.6, -l / 2 + 0.28, 0.18, 0.12, 0.03, light);
+        for (const sx of [-1, 1]) box(sx * w * 0.42, yb + 0.12, l / 2 - 0.55, 0.3, 0.3, 0.03, dark); // mud flaps
+        box(-w / 2 - 0.01, yb + 0.32, 0, 0.03, 0.12, l * 0.9, accent);
+        box(w / 2 + 0.01, yb + 0.32, 0, 0.03, 0.12, l * 0.9, accent);
+        box(0, yb + 0.57, -1.0, w * 0.3, 0.02, 1.1, accent);
+        box(0, yb + 0.68, l / 2 - 0.15, w * 0.8, 0.06, 0.25, accent);
+        lights(yb + 0.36, yb + 0.44);
+        break;
+      }
+      case 'muscle': { // long bonnet with a scoop, fastback, twin stripes, ducktail
+        box(0, yb + 0.27, 0.05, w, 0.54, l - 0.1, paint);
+        wedge(md, w * 0.97, 0.42, 0.35, yb + 0.04, -l / 2, paint);
+        cabin(md, w * 0.84, w * 0.66, 0.44, 2.0, 1.0, yb + 0.54, 0.6, paint, glass);
+        box(0, yb + 0.6, -0.95, 0.55, 0.12, 0.8, dark); // bonnet scoop
+        box(-0.2, yb + 0.545, 0.05, 0.22, 0.02, l - 0.2, accent); // stripes
+        box(0.2, yb + 0.545, 0.05, 0.22, 0.02, l - 0.2, accent);
+        box(0, yb + 0.6, l / 2 - 0.12, w * 0.95, 0.08, 0.2, paint); // ducktail
+        box(-w * 0.36, yb + 0.12, l / 2 + 0.02, 0.16, 0.08, 0.06, dark); // exhausts
+        box(w * 0.36, yb + 0.12, l / 2 + 0.02, 0.16, 0.08, 0.06, dark);
+        lights(yb + 0.36, yb + 0.42);
+        break;
+      }
       default: // 'gt'
         box(0, yb + 0.25, 0.15, w, 0.5, l - 0.3, paint);
         wedge(md, w * 0.96, 0.42, 0.62, yb + 0.04, -l / 2 + 0.15, paint);

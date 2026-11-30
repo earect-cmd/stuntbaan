@@ -81,21 +81,22 @@ Tip: kies bij trage telefoons *Settings → Graphics → Fast (low)* (geen schad
 
 ## 5. Een auto toevoegen
 
-Er zijn vijf auto's: **Swift GT** (allrounder), **Bolt V12** (supercar), **Kestrel** (lichte wigvorm), **Brute 4x4** (pick-up) en **Sprint Hatch** (klein en wendbaar). Je kiest je auto op het scherm vóór de race; de balkjes (snelheid, acceleratie, grip, stevigheid) worden uit de natuurkundige getallen berekend.
+Er zijn tien auto's: **Swift GT** (allrounder), **Bolt V12** (supercar), **Kestrel** (lichte wigvorm), **Brute 4x4** (pick-up), **Sprint Hatch** (klein en wendbaar), **Furia V12** (Italiaanse wigvorm), **Endurance P1** (Le Mans-prototype), **Indy Racer** (formulewagen), **Rallye 4** (rallycoupé met vierwielaandrijving) en **Thunder ZR** (Amerikaanse muscle car). Ze zijn geïnspireerd op echte types, maar hebben eigen namen: merknamen zijn beschermd. Je kiest je auto en je tegenstander vóór de race in twee carrousels: met ◀ ▶ (of vegen op de gsm, of de pijltjestoetsen) blader je door de auto's, elk met een "foto" (het echte 3D-model, schuin van voren) en balkjes voor snelheid, acceleratie, grip en stevigheid. Die balkjes worden uit de natuurkundige getallen berekend.
 
 Alle eigenschappen van een auto staan in **`src/game/cars.ts`**. Kopieer een blok, geef het een nieuwe `id` en `name` en pas de getallen aan:
 
 - `power` (watt) en `maxDriveForce` (newton): hoe snel hij optrekt; `drag`: hoe hoog de topsnelheid ligt (meer = trager).
 - `mass`, `grip`, `gripOffroad`, `steerMax`, `brakeForce`, `rearDrive` (0 = voorwielaandrijving, 1 = achterwiel).
 - Ophanging: `suspRest`, `suspStiffness`, `suspDamping`, `suspTravel`.
-- Uiterlijk: `style` (`gt`, `super`, `wedge`, `pickup` of `hatch`), `size`, `wheelBase`, `track`, `wheelRadius`, `color`, `accent`. Het 3D-model wordt uit deze maten gebouwd (`src/render/carMesh.ts`).
+- `looseGrip` (optioneel): hoeveel beter de auto grip houdt op onverhard en ijs (1 = normaal; rallyauto 1,3).
+- Uiterlijk: `style` (`gt`, `super`, `wedge`, `pickup`, `hatch`, `italian`, `proto`, `openwheel`, `rally` of `muscle`), `size`, `wheelBase`, `track`, `wheelRadius`, `color`, `accent`. Het 3D-model wordt uit deze maten gebouwd (`src/render/carMesh.ts`).
 - `blurb`: de zin die in het keuzescherm verschijnt.
 
 De nieuwe auto staat daarna vanzelf in het keuzescherm. `npm test` laat elke auto elk circuit uitrijden.
 
 ### Een tegenstander toevoegen
 
-De AI-tegenstanders staan in **`src/game/drivers.ts`**: Careful Clara (Brute 4x4), Steady Sam (Swift GT), Risky Rex (Kestrel) en Wild Wanda (Bolt V12). Elk heeft een auto en een rijstijl: `speed` (tempo), `gripUse` (hoe dicht bij de grens in bochten), `brakeA` (hoe laat remmen), `cut` (bochten afsnijden) en `wobble` (kleine stuurfoutjes).
+De AI-tegenstanders staan in **`src/game/drivers.ts`**: Careful Clara (Brute 4x4), Steady Sam (Swift GT), Gravel Gabi (Rallye 4), Risky Rex (Kestrel), Full-throttle Frank (Thunder ZR), Precise Pia (Endurance P1), Wild Wanda (Bolt V12) en Ace Ayla (Indy Racer). Elk heeft een auto, een getekend portret (`face`: huidskleur, haar, bril, baard, stemming; getekend in `src/ui/portrait.ts`) en een rijstijl: `speed` (tempo), `gripUse` (hoe dicht bij de grens in bochten), `brakeA` (hoe laat remmen), `cut` (bochten afsnijden) en `wobble` (kleine stuurfoutjes).
 
 ## 6. Een tegel (baanstuk) toevoegen
 
@@ -130,6 +131,10 @@ Voeg het object toe aan de lijst onderaan (`PIECES`) en aan `PALETTE_ORDER`. De 
 - **Offline**: een service worker (vite-plugin-pwa) bewaart alle bestanden na het eerste bezoek.
 
 - **Kruisingen**: een verhoogde weg (*Raised road* of *Ramp on pillars*) mag in de editor over een gewone weg heen, zolang hij minstens één niveau hoger ligt. Leg de verhoogde weg dwars over de weg eronder (of een weg onder een verhoogde weg); de editor laat dan beide staan. De pijlers schuiven vanzelf opzij, en de checkpoints weten op welke van de twee wegen je rijdt. Het circuit *Figure Eight* is een voorbeeld.
+- **Ondergronden**: met het penseel in de editor maak je een baanstuk van asfalt, onverhard (minder grip) of ijs (heel glad). Stunts, schansen en de start blijven asfalt. De AI past zijn bochtsnelheid en remafstand aan.
+- **Nieuwe baanstukken**: kombocht (schuin, veel sneller te nemen), tunnel en halfpipe (rij tegen de wanden op als je wil).
+- **Landschappen**: weide, woestijn, sneeuw en herfst (editor: *File → Landscape*), elk met eigen kleuren, lucht, bomen (dennen, cactussen, palmen, besneeuwde sparren, loofbomen) en gebouwen (schuur, boerderij, molen, silo, tankstation, watertoren, mesa's, berghutten, sneeuwmannen). Alles wat je ziet staan is hard.
+- **Botsen**: auto's botsen tegen elkaar. Een tegenstander die sneller is, probeert je in te halen in plaats van je aan te rijden.
 - **Chicane**: een baanstuk met twee betonblokken om en om, waar je omheen moet slalommen. Rechtdoor past niet; een blok raken is een crash.
 - **Minikaart**: rechtsonder een plattegrondje met jou, de tegenstander en de ghost (op een gsm rechts in het midden, boven de knoppen).
 - **Remmen in bochten**: de banden verdelen hun grip zoals ABS. Je kunt dus remmen en tegelijk sturen; gasgeven in een bocht blijft beperkt zodat je niet spint.

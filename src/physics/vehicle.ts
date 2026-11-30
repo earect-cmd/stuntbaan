@@ -3,6 +3,7 @@ import { Quaternion, Vector3 } from 'three';
 import { GRAVITY, GROUP_CAR, GROUP_QUERY_WORLD, GROUP_WHEEL } from '../core/constants';
 import type { CarConfig } from '../game/cars';
 import { RAPIER } from './rapier';
+import { SURFACE_ROLL, surfaceGrip } from '../core/surfaces';
 
 export interface Controls {
   /** 0..1 */
@@ -26,6 +27,8 @@ export interface WheelState {
   /** current suspension length from mount to wheel centre */
   length: number;
   onRoad: boolean;
+  /** road surface under the wheel (0 asphalt, 1 dirt, 2 ice; -1 grass) */
+  surface: number;
   slip: number;
 }
 
@@ -70,6 +73,8 @@ export class Vehicle {
   private velBefore = new Vector3();
   /** Collider handles that count as grass / off-road for the tyres (terrain, rocks, trees). */
   offroad = new Set<number>();
+  /** Track collider handle -> road surface. */
+  surfaceOf = new Map<number, number>();
   private ray: RAPIER_T.Ray;
   private mountY: number;
 
@@ -136,6 +141,7 @@ export class Vehicle {
         spin: 0,
         length: cfg.suspRest,
         onRoad: true,
+        surface: 0,
         slip: 0,
       });
     }
@@ -242,6 +248,7 @@ export class Vehicle {
       contacts++;
       w.contact = true;
       w.onRoad = !this.offroad.has(hit.collider.handle);
+      w.surface = w.onRoad ? (this.surfaceOf.get(hit.collider.handle) ?? 0) : -1;
       const toi = hit.timeOfImpact;
       const n = S.n.set(hit.normal.x, hit.normal.y, hit.normal.z);
       if (n.dot(up) < 0) n.negate(); // a triangle seen from behind
@@ -270,7 +277,7 @@ export class Vehicle {
       const vLat = vc.dot(lat);
       const rear = !w.front;
       const hb = c.handbrake && rear;
-      let mu = w.onRoad ? cfg.grip : cfg.gripOffroad;
+      let mu = w.onRoad ? cfg.grip * surfaceGrip(w.surface, cfg.looseGrip) : cfg.gripOffroad;
       if (hb) mu *= cfg.handbrakeGrip;
       if (Math.abs(vLat) > 2.5) mu *= 0.88; // sliding tyres grip a little less
       const fmax = mu * fs;
@@ -284,7 +291,7 @@ export class Vehicle {
       }
       if (hb) fLong -= Math.sign(vLong) * Math.min(fmax * 0.9, (Math.abs(vLong) * meff) / dt * 0.5);
       // rolling resistance (more on grass)
-      fLong -= vLong * (w.onRoad ? 12 : 90);
+      fLong -= vLong * (w.onRoad ? SURFACE_ROLL[w.surface] ?? 12 : 90);
       if (c.throttle === 0 && c.brake === 0 && absV < 0.4) fLong -= (vLong * meff) / dt * 0.3; // parking hold
       const tot = Math.hypot(fLat, fLong);
       if (tot > fmax && tot > 0) {
@@ -319,7 +326,8 @@ export class Vehicle {
     // ---- aerodynamics
     const vmag = lin.length();
     if (vmag > 0.1) this.addImpulse(S.imp.copy(lin).multiplyScalar(-cfg.drag * vmag * dt), com);
-    this.addImpulse(S.imp.copy(up).multiplyScalar(-cfg.downforce * speed * speed * dt), com);
+    // downforce is mostly ground effect: it fades when the wheels leave the road
+    if (contacts > 0) this.addImpulse(S.imp.copy(up).multiplyScalar(-cfg.downforce * speed * speed * dt * (contacts / 4)), com);
 
     // ---- stability control: damp yaw that the steering does not ask for
     if (contacts >= 3 && absV > 4 && !c.handbrake) {
@@ -381,6 +389,8 @@ export class Vehicle {
     const pos = this.position;
     const self = this.collider;
     this.world.contactPairsWith(self, (other) => {
+      // another car rubbing against our side is not landing on the roof
+      if (other.parent()?.isDynamic()) return;
       this.world.contactPair(self, other, (m) => {
         const n = m.numSolverContacts();
         for (let i = 0; i < n; i++) {

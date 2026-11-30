@@ -3,6 +3,7 @@ import { Vector3 } from 'three';
 import { initRapier } from './physics/rapier';
 import { GameRenderer } from './render/scene';
 import { buildTrackVisuals } from './render/trackMesh';
+import { getTheme } from './track/themes';
 import { buildTrack } from './track/builder';
 import { BUILTIN_TRACKS } from './track/tracks/index';
 import type { TrackData } from './track/types';
@@ -10,6 +11,7 @@ import { TILE } from './core/constants';
 import { Sound } from './audio/sound';
 import { Input, isTouchDevice } from './input/input';
 import { loadSettings, saveSettings, Settings } from './storage/db';
+import { getDriver } from './game/drivers';
 import { AppContext, RaceResult, RaceSession, RaceSetup } from './game/session';
 import { h, toast } from './ui/dom';
 import { mainMenu, opponentSelect, pauseScreen, resultsScreen, settingsScreen, show, trackSelect } from './ui/screens';
@@ -88,6 +90,7 @@ class App implements AppContext {
   private showBackdrop(track: TrackData) {
     const built = buildTrack(track);
     this.renderer.clearWorld();
+    this.renderer.setTheme(getTheme(track.theme));
     this.renderer.world.add(buildTrackVisuals(built, this.renderer.quality));
     const pl = built.validation.placements;
     if (pl.length) {
@@ -203,7 +206,7 @@ class App implements AppContext {
     resultsScreen(
       this.ui,
       r,
-      { hadAI: s.setup.ai !== null, testDrive: !!s.setup.testDrive },
+      { hadAI: s.setup.ai !== null, testDrive: !!s.setup.testDrive, aiName: s.setup.ai !== null ? getDriver(s.setup.ai).name : undefined },
       {
         retry: () => void this.startRace(s.setup),
         menu: () => this.leaveRace(),

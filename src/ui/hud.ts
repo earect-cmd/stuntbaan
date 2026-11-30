@@ -3,6 +3,8 @@ import { fmtGap, fmtTime, h } from './dom';
 export interface HudOptions {
   laps: number;
   opponents: string[];
+  /** optional portrait (image URL) per opponent name */
+  portraits?: Record<string, string>;
   onCamera(): void;
   onPause(): void;
   onSound(): void;
@@ -59,6 +61,14 @@ export class Hud {
     const tr = h('div', { class: 'tr' }, chip('best', 'Best'));
     for (const name of o.opponents) {
       const c = chip('opp_' + name, name);
+      const pic = o.portraits?.[name];
+      if (pic) {
+        const img = new Image();
+        img.src = pic;
+        img.className = 'chip-face';
+        img.alt = '';
+        c.prepend(img);
+      }
       c.title = 'Position of this opponent and the time gap at the last checkpoint';
       this.oppEls.push(c);
       tr.append(c);

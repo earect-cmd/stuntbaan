@@ -3,7 +3,7 @@ import { DIRS, TILE } from '../core/constants';
 import { TrackData, piecesOf } from './types';
 import { Placement, canStack, cellKey, levelRange, occupancy, place } from './layout';
 import { LEVEL_H } from '../core/constants';
-import { PIECES } from './pieces';
+import { PIECES, surfaceAllowed } from './pieces';
 
 export interface Issue {
   msg: string;
@@ -156,6 +156,8 @@ export interface RouteSample {
   assist: boolean;
   /** A narrow line to follow exactly (chicane). */
   tight: boolean;
+  /** road surface (0 asphalt, 1 dirt, 2 ice) */
+  surface: number;
 }
 
 export interface Route {
@@ -217,6 +219,7 @@ export function buildRoute(v: Validation): Route {
         jump: !!def.ai?.gap || !!def.ai?.kicker,
         assist: def.group === 'stunt' && !!def.ai?.minSpeed,
         tight: !!def.ai?.tight,
+        surface: surfaceAllowed(def) ? (P.piece.s ?? 0) : 0,
       });
     }
   });

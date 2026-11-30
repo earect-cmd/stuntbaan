@@ -1,5 +1,6 @@
 import type RAPIER_T from '@dimforge/rapier3d-compat';
-import { BufferGeometry, ConeGeometry, CylinderGeometry, DodecahedronGeometry, Matrix4, Quaternion, Vector3 } from 'three';
+import { BufferGeometry, DodecahedronGeometry, Matrix4, Quaternion, Vector3 } from 'three';
+import { Part, TreeKind, buildingParts, partGeometry, treeParts } from '../track/themes';
 import { GRAVITY, GROUP_SCENERY, GROUP_WORLD, PHYS_DT } from '../core/constants';
 import type { BuiltTrack } from '../track/builder';
 import { RAPIER } from './rapier';
@@ -9,6 +10,8 @@ export interface PhysicsWorld {
   terrainHandle: number;
   /** Colliders the tyres treat as grass (terrain, rocks, trees). */
   offroad: Set<number>;
+  /** track collider handle -> road surface (0 asphalt, 1 dirt, 2 ice) */
+  surfaceOf: Map<number, number>;
 }
 
 /** Creates the physics world with the static terrain and track colliders. */
@@ -31,13 +34,15 @@ export function createPhysicsWorld(built: BuiltTrack): PhysicsWorld {
   const terrain = world.createCollider(td);
 
   // track surfaces
-  const s = built.solid;
-  if (s.indices.length) {
+  // one collider per road surface, so the tyres know what they drive on
+  const surfaceOf = new Map<number, number>();
+  built.solids.forEach((s, surf) => {
+    if (!s.indices.length) return;
     const rd = R.ColliderDesc.trimesh(new Float32Array(s.positions), new Uint32Array(s.indices))
-      .setFriction(0.15)
+      .setFriction(surf === 2 ? 0.05 : 0.15)
       .setCollisionGroups(GROUP_WORLD);
-    world.createCollider(rd);
-  }
+    surfaceOf.set(world.createCollider(rd).handle, surf);
+  });
 
   // Trees and rocks are solid: one combined triangle mesh (one collider is far
   // cheaper per step than hundreds). Shapes match render/trackMesh.ts. The
@@ -61,45 +66,44 @@ export function createPhysicsWorld(built: BuiltTrack): PhysicsWorld {
   ]) {
     world.createCollider(R.ColliderDesc.cuboid(hx, 60, hz).setTranslation(x, 30, z).setCollisionGroups(GROUP_WORLD));
   }
-  return { world, terrainHandle: terrain.handle, offroad };
+  return { world, terrainHandle: terrain.handle, offroad, surfaceOf };
 }
 
-/** Collision geometry of all trees (trunk + crown) and rocks. */
+/** Collision geometry of all trees, rocks and buildings (same shapes as drawn). */
 export function sceneryMesh(built: BuiltTrack): { positions: Float32Array; indices: Uint32Array } {
   const pos: number[] = [];
-  const idx: number[] = [];
   const m = new Matrix4();
   const q = new Quaternion();
   const v = new Vector3();
-  const add = (g: BufferGeometry, mat: Matrix4) => {
+  const addGeo = (g: BufferGeometry) => {
     const p = g.getAttribute('position');
-    const base = pos.length / 3;
-    for (let i = 0; i < p.count; i++) {
-      v.fromBufferAttribute(p, i).applyMatrix4(mat);
-      pos.push(v.x, v.y, v.z);
-    }
-    const ix = g.getIndex();
-    if (ix) for (let i = 0; i < ix.count; i++) idx.push(base + ix.getX(i));
-    else for (let i = 0; i < p.count; i++) idx.push(base + i);
+    for (let i = 0; i < p.count; i++) pos.push(p.getX(i), p.getY(i), p.getZ(i));
+    g.dispose();
   };
-  const trunk = new CylinderGeometry(0.45, 0.45, 2.2, 6).translate(0, 1.1, 0);
-  const crown = new ConeGeometry(2.6, 4.2, 7).translate(0, 3.6, 0);
-  const rock = new DodecahedronGeometry(1.3, 0);
   const yAxis = new Vector3(0, 1, 0);
+  const solidTree = new Map<TreeKind, Part[]>();
   for (const t of built.scenery.trees) {
+    if (!solidTree.has(t.kind)) solidTree.set(t.kind, treeParts(t.kind).filter((p) => p.solid !== false));
     q.setFromAxisAngle(yAxis, t.r);
     m.compose(v.set(t.x, t.y - 0.2, t.z), q, new Vector3(t.s, t.h, t.s));
-    add(trunk, m);
-    add(crown, m);
+    for (const part of solidTree.get(t.kind)!) addGeo(partGeometry(part, m));
   }
+  for (const b of built.scenery.buildings) {
+    q.setFromAxisAngle(yAxis, b.r);
+    m.compose(v.set(b.x, b.y, b.z), q, new Vector3(1, 1, 1));
+    for (const part of buildingParts(b.kind)) if (part.solid !== false) addGeo(partGeometry(part, m));
+  }
+  const rock0 = new DodecahedronGeometry(1.3, 0);
+  const rock = rock0.index ? rock0.toNonIndexed() : rock0;
   const rAxis = new Vector3(0.3, 1, 0.2).normalize();
   for (const r of built.scenery.rocks) {
     q.setFromAxisAngle(rAxis, r.r);
     m.compose(v.set(r.x, r.y, r.z), q, new Vector3(r.s, r.s * 0.7, r.s));
-    add(rock, m);
+    addGeo(rock.clone().applyMatrix4(m));
   }
-  trunk.dispose();
-  crown.dispose();
   rock.dispose();
-  return { positions: new Float32Array(pos), indices: new Uint32Array(idx) };
+  const positions = new Float32Array(pos);
+  const indices = new Uint32Array(pos.length / 3);
+  for (let i = 0; i < indices.length; i++) indices[i] = i;
+  return { positions, indices };
 }

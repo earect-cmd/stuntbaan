@@ -3,6 +3,7 @@ import { GRAVITY } from '../core/constants';
 import type { Route } from '../track/route';
 import type { Controls, Vehicle } from '../physics/vehicle';
 import { makeRng } from '../core/rng';
+import { surfaceGrip } from '../core/surfaces';
 import { DriverProfile, getDriver } from './drivers';
 
 /**
@@ -11,7 +12,7 @@ import { DriverProfile, getDriver } from './drivers';
  * exact take-off speed for jumps. Derived from the tiles, so it works on any
  * circuit, including ones made in the editor.
  */
-export function speedProfile(route: Route, grip: number, factor: number, brakeA = 8.5): { max: Float32Array; min: Float32Array } {
+export function speedProfile(route: Route, grip: number, factor: number, brakeA = 8.5, gripAt: (i: number) => number = () => 1): { max: Float32Array; min: Float32Array } {
   const S = route.samples;
   const n = S.length;
   const max = new Float32Array(n);
@@ -25,8 +26,21 @@ export function speedProfile(route: Route, grip: number, factor: number, brakeA 
     t2.normalize();
     const dT = t2.sub(t1).divideScalar(Math.max(0.1, ds));
     const right = b.t.clone().cross(b.up).normalize();
-    const kl = Math.abs(dT.dot(right));
-    let v = kl > 1e-4 ? Math.sqrt((grip * GRAVITY) / kl) : 80;
+    // Cornering limit, also on banked road: the sideways force needed
+    // (v^2 * sideways curvature + the slope's pull) must stay within the
+    // tyre grip times the normal force (gravity + the curve pressing the car
+    // into a banked road). On flat road this is v = sqrt(mu * g / curvature).
+    const mu = grip * gripAt(i);
+    let cl = dT.dot(right);
+    let gl = -GRAVITY * right.y;
+    if (cl < 0) {
+      cl = -cl;
+      gl = -gl;
+    }
+    const kn = dT.dot(b.up);
+    const den = cl - mu * kn;
+    const num = mu * GRAVITY * Math.max(0.2, b.up.y) - gl;
+    let v = cl > 1e-4 && den > 1e-5 ? Math.sqrt(Math.max(1, num / den)) : 80;
     // over a crest the car would take off: stay below the lift-off speed
     const kv = -dT.dot(b.up);
     if (kv > 1e-3 && !a.jump && !b.jump && !c.jump) v = Math.min(v, Math.sqrt((0.9 * GRAVITY * Math.max(0.3, b.up.y)) / kv));
@@ -39,7 +53,7 @@ export function speedProfile(route: Route, grip: number, factor: number, brakeA 
     for (let i = n - 1; i >= 0; i--) {
       const j = (i + 1) % n;
       const d = S[i].p.distanceTo(S[j].p);
-      max[i] = Math.min(max[i], Math.sqrt(max[j] * max[j] + 2 * brakeA * d));
+      max[i] = Math.min(max[i], Math.sqrt(max[j] * max[j] + 2 * brakeA * Math.min(gripAt(i), gripAt(j)) * d));
     }
   }
   for (let i = 0; i < n; i++) max[i] = Math.max(max[i], min[i]);
@@ -111,14 +125,16 @@ export class AIDriver {
   private line: Float32Array;
   private rng: () => number;
   private noise = 0;
+  private avoid = 0;
   private stuckTime = 0;
   private lostTime = 0;
   wantsReset = false;
 
-  constructor(private route: Route, driver: DriverProfile | string | number, grip: number, seed = 1) {
+  constructor(private route: Route, driver: DriverProfile | string | number, grip: number, seed = 1, looseGrip = 1) {
     this.profile = typeof driver === 'object' ? driver : getDriver(driver);
     const p = this.profile;
-    this.plan = speedProfile(route, grip * p.gripUse, p.speed, p.brakeA);
+    // dirt and ice: slower in corners and longer braking distances
+    this.plan = speedProfile(route, grip * p.gripUse, p.speed, p.brakeA, (i) => surfaceGrip(route.samples[i].surface, looseGrip));
     this.line = cornerLine(route, p.cut);
     this.rng = makeRng(seed);
   }
@@ -130,7 +146,11 @@ export class AIDriver {
     this.wantsReset = false;
   }
 
-  drive(car: Vehicle, dt: number): Controls {
+  /**
+   * @param others positions and velocities of the other cars: the AI passes
+   *               a slower car instead of running into it
+   */
+  drive(car: Vehicle, dt: number, others: { pos: Vector3; vel: Vector3 }[] = []): Controls {
     const S = this.route.samples;
     const n = S.length;
     const pos = car.position;
@@ -149,7 +169,28 @@ export class AIDriver {
       d += S[j].p.distanceTo(S[nj].p);
       j = nj;
     }
-    const target = S[j].p.clone().addScaledVector(S[j].t.clone().cross(S[j].up).normalize(), this.line[j]);
+    // ---- traffic: a car close ahead on our line? move over to pass it
+    let follow = Infinity;
+    let dodge = 0;
+    if (others.length && !rigid) {
+      const myVel = car.velocity;
+      const invQ = q.clone().invert();
+      for (const o of others) {
+        const rel = o.pos.clone().sub(pos).applyQuaternion(invQ); // x right, z backwards
+        const ahead = -rel.z;
+        if (ahead < 1 || ahead > 28 || Math.abs(rel.y) > 3) continue;
+        const closing = myVel.clone().sub(o.vel).dot(S[this.idx].t);
+        if (Math.abs(rel.x) < 2.4 && (closing > 0.5 || ahead < 7)) {
+          // pass on the side with more room (away from where the other car is)
+          dodge = rel.x > 0 ? -1 : 1;
+          if (ahead < 9) follow = Math.min(follow, o.vel.length());
+        }
+      }
+    }
+    const dodgeWant = dodge * 3.1;
+    this.avoid += (dodgeWant - this.avoid) * Math.min(1, dt * (dodge ? 2.5 : 0.8));
+    const lineHere = Math.max(-3.4, Math.min(3.4, this.line[j] + this.avoid));
+    const target = S[j].p.clone().addScaledVector(S[j].t.clone().cross(S[j].up).normalize(), lineHere);
     const inv = q.clone().invert();
     const local = target.clone().sub(pos).applyQuaternion(inv);
     const dist2 = Math.max(1, local.x * local.x + local.z * local.z);
@@ -158,7 +199,7 @@ export class AIDriver {
     // plus a correction for the sideways distance to the line
     const here = S[this.idx];
     const rightV = here.t.clone().cross(here.up).normalize();
-    const lat = pos.clone().sub(here.p).dot(rightV) - this.line[this.idx];
+    const lat = pos.clone().sub(here.p).dot(rightV) - Math.max(-3.4, Math.min(3.4, this.line[this.idx] + this.avoid));
     let steer: number;
     if (!rigid && !tight) {
       const corr = -Math.atan((0.6 * lat) / (absV + 4));
@@ -181,6 +222,8 @@ export class AIDriver {
     let want = Math.min(this.plan.max[aheadIdx], this.plan.max[this.idx]);
     const need = Math.max(this.plan.min[aheadIdx], this.plan.min[this.idx]);
     want = Math.max(want, need);
+    // stuck behind a car with no room to pass: don't ram it
+    if (follow < Infinity && !S[this.idx].jump && need === 0) want = Math.min(want, follow);
     // off the line? slow down to get back
     const off = S[this.idx].p.distanceTo(pos);
     if (off > 7 && !S[this.idx].air) want = Math.min(want, 14);

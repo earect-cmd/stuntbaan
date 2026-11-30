@@ -286,6 +286,160 @@ canvas.game {
   gap: 6px;
   font-size: 14px;
 }
+/* car / opponent carousels */
+.pickers {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+@media (max-width: 640px) {
+  .pickers {
+    grid-template-columns: 1fr;
+  }
+}
+.carousel {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  outline: none;
+}
+.carousel-arrow {
+  min-height: 0;
+  width: 42px;
+  padding: 0;
+  font-size: 18px;
+  flex: none;
+}
+.carousel-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.carousel-stage {
+  flex: 1;
+  background: white;
+  border-radius: 14px;
+  box-shadow: 0 3px 10px rgba(45, 48, 71, 0.12);
+  padding: 10px 12px;
+  touch-action: pan-y;
+  user-select: none;
+}
+.carousel-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  animation: carousel-in 0.18s ease-out;
+}
+@keyframes carousel-in {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+}
+.carousel-name {
+  font-weight: 800;
+  font-size: 19px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.carousel-sub {
+  color: var(--ink-soft);
+  font-size: 13px;
+}
+.carousel-text {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 13px;
+  min-height: 2.6em;
+}
+.carousel-pos {
+  text-align: center;
+  font-size: 12px;
+  color: var(--ink-soft);
+  margin-top: 4px;
+}
+.stats {
+  display: grid;
+  gap: 3px;
+}
+.car-photo.big {
+  aspect-ratio: 16 / 8;
+}
+.car-photo.small {
+  width: 46%;
+  aspect-ratio: 16 / 9;
+}
+.opp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.portrait.big {
+  width: 92px;
+  height: 92px;
+}
+@media (max-height: 460px) {
+  .car-photo.big {
+    aspect-ratio: 16 / 6;
+  }
+  .portrait.big {
+    width: 64px;
+    height: 64px;
+  }
+  .carousel-name {
+    font-size: 16px;
+  }
+  .carousel-text {
+    font-size: 12px;
+    min-height: 0;
+  }
+  .carousel-stage {
+    padding: 6px 8px;
+  }
+}
+.car-photo {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+  border-radius: 9px;
+  background: linear-gradient(#eaf3f8, #f6f1e8);
+  margin-bottom: 2px;
+}
+@media (max-height: 460px) {
+  .car-photo {
+    aspect-ratio: 16 / 7;
+  }
+  .pick-head {
+    font-size: 12px;
+  }
+  .pick .portrait {
+    width: 34px;
+    height: 34px;
+  }
+}
+.portrait {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  flex: none;
+  box-shadow: 0 0 0 2px white, 0 2px 6px rgba(45, 48, 71, 0.2);
+}
+.chip-face {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  margin-right: 6px;
+  vertical-align: middle;
+  box-shadow: 0 0 0 2px white;
+}
+.swatch.small {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+}
 .swatch {
   width: 14px;
   height: 14px;

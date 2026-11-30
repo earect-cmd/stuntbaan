@@ -251,3 +251,25 @@
     top: calc(60px + var(--safe-t));
   }
 }
+
+.ed-paint {
+  display: none;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 6px 0;
+}
+.ed-paint .btn {
+  min-height: 34px;
+  font-size: 13px;
+  padding: 0 8px;
+  gap: 5px;
+}
+.ed-paint .btn.selected {
+  outline: 3px solid var(--coral);
+}
+.ed-paint .swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+}
